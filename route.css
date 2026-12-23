@@ -1,0 +1,153 @@
+/* V3. Interactive year journey */
+.nav{grid-template-columns:repeat(4,minmax(0,1fr));height:68px}
+.nav-indicator{width:calc((100% - 10px)/4);border-radius:20px}
+.nav button{gap:4px;min-width:0;font-size:10px;letter-spacing:-.02em}
+.nav-icon .icon{width:23px;height:23px}
+.shell.path-mode{height:100dvh;min-height:0;display:flex;flex-direction:column;padding-top:calc(15px + env(safe-area-inset-top));padding-bottom:calc(88px + env(safe-area-inset-bottom));overflow:hidden}
+.path-mode .app-header{margin-bottom:13px;flex-shrink:0;min-height:42px}
+.path-mode #path{min-height:0;flex:1;display:flex;flex-direction:column;gap:11px}
+.route-controls{display:flex;flex-direction:column;gap:9px;flex:none}
+.route-heading{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.route-heading h1{font-size:clamp(28px,7vw,35px);letter-spacing:-.07em;line-height:1.04}
+.route-heading-actions{display:flex;align-items:center;gap:7px;flex:none}
+.route-select{height:39px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font:700 13px Manrope,Arial,sans-serif;appearance:none;padding:0 29px 0 11px;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='m3 4.5 3 3 3-3' fill='none' stroke='%2320201e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-position:right 10px center;background-size:12px;background-repeat:no-repeat;transition:background-color .2s}
+.route-select:hover{background-color:#f5f5ee}
+.route-award-btn{position:relative;width:42px;height:42px;border-radius:15px;background:var(--lav);border:0}
+.route-award-btn .icon{width:22px;height:22px}
+.route-award-count{position:absolute;right:-4px;top:-3px;min-width:17px;height:17px;border-radius:10px;padding:1px 3px;background:var(--ink);color:#fff;font-size:9px;line-height:15px;font-weight:700}
+.route-progress{position:relative;display:grid;grid-template-columns:1fr;gap:5px;padding:8px 11px 9px;border-radius:15px;background:#edede7}
+.route-progress-label{display:flex;align-items:baseline;gap:8px;justify-content:space-between}
+.route-progress-label strong{font-size:17px;line-height:1.05;letter-spacing:-.055em;font-variant-numeric:tabular-nums}
+.route-progress-label>span{font-size:11px;color:#686862;font-weight:700}
+.route-progress-track{height:5px;border-radius:8px;background:#d9d9cf;overflow:hidden}
+.route-progress-track span{height:100%;display:block;background:var(--ink);border-radius:8px;transition:width .6s cubic-bezier(.15,.7,.25,1)}
+.route-filter-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.month-select{height:34px;min-width:109px}
+.route-legend-button{display:flex;align-items:center;gap:4px;background:none;border:0;padding:4px 1px 4px 6px;font-size:11px;color:var(--muted);font-weight:700;white-space:nowrap}
+.route-legend-button .icon{width:14px;height:14px}
+.lg-dot{width:12px;height:12px;border:1.4px solid #272722;border-radius:50%;display:block;position:relative}
+.lg-dot.good{background:var(--lime)}.lg-dot.bad{background:var(--pink)}.lg-dot.missed{background:#fbfbf7;border-color:#aaa99e}
+.route-frame{min-height:0;flex:1;position:relative;isolation:isolate;border-radius:25px;border:1px solid #ddded5;overflow:hidden;background:#eeedec;box-shadow:0 3px 14px #26262005}
+.route-scroll{position:absolute;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none;scrollbar-gutter:auto;touch-action:pan-y;outline:none!important;contain:layout paint style}
+.route-scroll::-webkit-scrollbar{display:none}
+.route-stage{position:relative;width:100%;isolation:isolate}
+.route-month{position:relative;overflow:hidden;isolation:isolate;background-color:var(--season-bg);background-image:radial-gradient(circle at 5px 5px,#22222211 0.65px,transparent 1px);background-size:18px 18px;contain:layout style}
+.route-month.winter{--season-bg:#f0edfc;--season-band:#dcd4fa;--season-line:#c7bcf0}
+.route-month.spring{--season-bg:#f1f5e6;--season-band:#dfebbe;--season-line:#d5dfaa}
+.route-month.summer{--season-bg:#f7f5e1;--season-band:#e3efaf;--season-line:#d5e0a4}
+.route-month.autumn{--season-bg:#f9eee8;--season-band:#f4d8c6;--season-line:#e9c7bc}
+.route-month::before,.route-month::after{content:"";position:absolute;pointer-events:none;z-index:-1;width:94%;height:220px;border-radius:48%;opacity:.62;background:var(--season-band);filter:none;transform:rotate(-25deg)}
+.route-month::before{left:-67%;top:10%;box-shadow:0 350px 0 -12px var(--season-band),0 700px 0 -7px var(--season-band),0 1050px 0 -11px var(--season-band),0 1405px 0 -16px var(--season-band),0 1750px 0 -8px var(--season-band),0 2100px 0 -18px var(--season-band)}
+.route-month::after{right:-70%;top:22%;transform:rotate(22deg);box-shadow:0 360px 0 -6px var(--season-band),0 712px 0 -20px var(--season-band),0 1070px 0 -8px var(--season-band),0 1440px 0 -6px var(--season-band),0 1790px 0 -20px var(--season-band)}
+.route-month-name{position:absolute;left:13px;top:10px;z-index:5;display:flex;align-items:center;gap:6px;padding:6px 9px;border:1px solid #24241c16;border-radius:11px;background:#fffdf9e8;box-shadow:0 1px 2px #2221}
+.route-month-name.right-side{left:auto;right:13px}
+.route-month-name strong{font-size:13px;line-height:1.15;letter-spacing:-.035em}
+.route-month-name small{font-size:10px;color:var(--muted);line-height:1.15}
+.route-line{position:absolute;inset:0;pointer-events:none;z-index:1}
+.route-line svg{width:100%;height:100%;display:block;overflow:visible}
+.route-line path{fill:none;stroke-width:2.7px;stroke-linecap:round;stroke-linejoin:round}
+.route-line path.past{stroke:#252522;opacity:.76}
+.route-line path.future{stroke:#98978f;stroke-dasharray:3.3 7;opacity:.6}
+.route-deco{position:absolute;width:var(--deco-size,85px);height:var(--deco-size,85px);object-fit:contain;z-index:0;pointer-events:none;transform:rotate(var(--deco-rot,0deg));opacity:.85}
+.route-deco.left{left:-12px}.route-deco.right{right:-12px}
+.route-date{position:absolute;z-index:3;display:grid;place-items:center;transform:translate(-50%,-50%);width:48px;height:48px;padding:0;overflow:visible;border:0;border-radius:50%;background:none;cursor:pointer;transition:filter .2s,opacity .2s;isolation:isolate}
+.route-date:active:not(:disabled){transform:translate(-50%,-50%) scale(.94)}
+.route-date:focus-visible{outline-offset:1px}
+.route-dot{width:33px;height:33px;border-radius:50%;border:2px solid #252522;display:grid;place-items:center;position:relative;background:#fff;box-shadow:0 2px 0 #25252208;transition:transform .25s cubic-bezier(.2,1.3,.4,1),box-shadow .25s;z-index:2}
+.route-dot.good{background:var(--lime)}.route-dot.bad{background:#ffc5d4}
+.route-dot.missed{background:#fcfcf6;border:1.7px solid #a7a69d}
+.route-dot.future{background:#e2e1da;border:1px solid #a4a39a;box-shadow:none}
+.route-dot .icon{color:#22221f;width:17px;height:17px}
+.route-dot.future .icon{width:13px;height:13px;color:#8f8e84}
+.route-date:disabled{opacity:1;cursor:default}
+.route-date.locked .route-date-label{opacity:.52}
+.route-date:not(:disabled):hover .route-dot{transform:scale(1.12);box-shadow:0 0 0 4px #fff8}
+.route-dot.current-dot{width:42px;height:42px;border:2px solid var(--ink);box-shadow:0 0 0 5px #dafa7385,0 0 0 7px #fff5;background:var(--lime)}
+.route-dot.current-dot.bad{background:var(--pink)}
+.route-dot.current-dot .icon{width:21px;height:21px}
+.route-current-center{width:10px;height:10px;border-radius:50%;background:var(--ink)}
+.useful-mark{position:absolute;width:8px;height:8px;border-radius:50%;background:#24241f;outline:1.7px solid #fff;bottom:-3px;right:0}
+.route-date-label{position:absolute;display:flex;flex-direction:column;gap:2px;align-items:flex-start;top:50%;transform:translateY(-50%);text-align:left;white-space:nowrap;pointer-events:auto;color:var(--ink)}
+.label-right .route-date-label{left:49px}.label-left .route-date-label{right:49px;align-items:flex-end;text-align:right}
+.route-date-label strong{font-size:13px;line-height:1;letter-spacing:-.035em;font-weight:700;background:#fffdf7bd;padding:3px 5px;border-radius:6px}
+.route-date-label small{font-size:10px;font-weight:400;line-height:1.15;color:#62625d;background:#fffdf7bb;padding:3px 5px;border-radius:6px}
+.route-date-label .today-tag{background:var(--ink);color:#fff;font-weight:700;padding:4px 7px;border-radius:8px}
+.route-date.today{z-index:8}
+.route-date.today .route-date-label strong{font-size:15px;background:var(--lime);padding:4px 7px}
+.route-date.today .route-date-label{gap:4px}
+.route-dog.mascot{position:absolute;width:82px;height:82px;object-fit:contain;top:-64px;left:-17px;z-index:4;pointer-events:none;filter:drop-shadow(0 3px 0 #2222);transform-origin:50% 87%}
+.route-milestone{position:absolute;z-index:4;border:0;background:#ffffffbb;border-radius:14px;display:grid;place-items:center;padding:2px;width:40px;height:40px;box-shadow:0 2px 8px #2221}
+.route-milestone.milestone-right{transform:translate(31px,-50%) rotate(5deg)}
+.route-milestone.milestone-left{transform:translate(-70px,-50%) rotate(-5deg)}
+.route-milestone .award-art{width:34px;height:34px;object-fit:contain}
+.milestone-more{position:absolute;bottom:-5px;right:-5px;background:var(--ink);color:#fff;font-size:9px;border-radius:10px;padding:1px 4px}
+.route-today-btn{position:absolute;right:10px;bottom:10px;z-index:10;padding:10px 12px;border:1px solid #2222;border-radius:16px;background:#fffdf9e8;backdrop-filter:blur(8px);display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;box-shadow:0 3px 12px #24241a18;transition:background .3s,transform .2s}
+.route-today-btn .icon{width:19px;height:19px}
+.route-today-btn.highlight{background:var(--lime);border-color:#252522}
+.route-frame::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:9;border-radius:24px;box-shadow:inset 0 11px 17px -16px #2225,inset 0 -11px 17px -16px #2225}
+.home-path-card{display:flex;align-items:center;gap:12px;text-align:left;width:100%;margin-top:11px;padding:12px 13px;border:1px solid var(--line);border-radius:21px;background:#fff;transition:transform .22s}
+.home-path-icon{width:48px;height:48px;border-radius:15px;background:var(--lav);display:grid;place-items:center;flex:none}
+.home-path-icon .icon{width:26px;height:26px}
+.home-path-copy{flex:1;min-width:0;display:grid;gap:4px}
+.home-path-copy strong{font-size:17px;letter-spacing:-.045em;line-height:1.05}
+.home-path-copy small{color:var(--muted);font-size:11px;line-height:1.1}
+.home-path-meter{height:4px;width:100%;border-radius:5px;background:#ebece4;overflow:hidden}
+.home-path-meter span{display:block;height:100%;background:#252522;border-radius:4px}
+.hero .mascot{width:65%;left:17.5%;height:91%;bottom:1%}
+.hero-decor{position:absolute;object-fit:contain;width:29%;height:34%;z-index:0;pointer-events:none;opacity:.85}
+.hero-decor.one{left:0;bottom:-1%;transform:rotate(-9deg)}
+.hero-decor.two{right:0;top:9%;transform:rotate(8deg)}
+.hero .mascot{z-index:1}.hero .hero-tap,.hero .hero-caption{z-index:3}
+.card-art .mascot{width:65%;left:17.5%;height:110%;top:-5%}
+.achievement-link{width:100%;display:flex;align-items:center;gap:12px;padding:12px;text-align:left;border:1px solid var(--line);background:#fff;border-radius:20px;margin-top:12px;transition:transform .2s}
+.achievement-link-art{width:49px;height:49px;background:var(--lav);border-radius:14px;display:grid;place-items:center}
+.achievement-link-art img{width:42px;height:42px;object-fit:contain}
+.achievement-link-copy{flex:1}.achievement-link-copy strong{font-size:15px;display:block;letter-spacing:-.03em}.achievement-link-copy small{font-size:12px;color:var(--muted)}
+/* Compact bottom sheets for records and awards */
+.overlay.route-overlay{justify-content:center;align-items:flex-end;padding:0 0 calc(env(safe-area-inset-bottom)) 0;background:#22221f74;backdrop-filter:blur(4px)}
+.route-sheet{width:min(100%,510px);max-height:calc(90dvh - env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;padding:7px 22px 24px;border-radius:30px 30px 0 0;background:var(--bg);box-shadow:0 -16px 70px #1717122b;animation:sheetUp .34s cubic-bezier(.2,.8,.25,1) both;position:relative}
+@keyframes sheetUp{from{transform:translateY(100%);opacity:.5}to{transform:translateY(0);opacity:1}}
+.sheet-head{display:flex;justify-content:center;align-items:flex-start;position:relative;min-height:41px;padding-top:5px}
+.sheet-grip{width:36px;height:4px;border-radius:5px;background:#c5c4ba;margin-top:3px}
+.sheet-close.icon-btn{position:absolute;top:0;right:0;width:36px;height:36px;border-radius:50%;background:#e8e8e1}
+.sheet-close .icon{width:19px;height:19px}
+.sheet-date-label{font-size:12px;color:var(--muted);font-weight:700;margin-bottom:5px}
+.sheet-title{font-size:32px;line-height:1.08;letter-spacing:-.065em;margin-bottom:12px}
+.sheet-muted{font-size:14px;line-height:1.5;color:var(--muted);margin:7px 0 15px}
+.sheet-memory{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:15px;margin-top:13px;max-height:190px;overflow:auto}
+.sheet-photo{display:block;width:100%;height:clamp(120px,24vh,195px);object-fit:cover;border-radius:18px;margin-top:13px;background:#eee}
+.sheet-audio{width:100%;height:45px;margin-top:13px}
+.sheet-action{margin-top:17px!important;display:flex;align-items:center;justify-content:center;gap:8px;min-height:53px;border-radius:18px}
+.sheet-action .icon{width:20px;height:20px}
+.sheet-empty{display:flex;align-items:center;gap:10px;padding:8px 12px 8px 5px;border-radius:19px;background:#eae5f8}
+.sheet-empty .mascot{width:86px;height:96px;flex:none}
+.sheet-empty strong{font-size:17px;letter-spacing:-.04em;line-height:1.2}
+.sheet-empty p{font-size:12px;color:var(--muted);line-height:1.35;margin-top:4px}
+.achievement-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.achievement-card{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;min-height:132px;border:1px solid var(--line);border-radius:19px;background:#fff;padding:10px 6px}
+.achievement-card.unlocked{background:#f1efd9;border-color:#d6d3ad}
+.achievement-card.not-yet .award-art{filter:grayscale(1);opacity:.35}
+.achievement-card .award-art{width:74px;height:74px;object-fit:contain}
+.achievement-card strong{font-size:12px;letter-spacing:-.025em;text-align:center}
+.award-status{display:flex;align-items:center;gap:3px;font-size:10px;color:var(--muted)}
+.award-status .icon{width:12px;height:12px}
+.award-detail{text-align:center}.award-detail .award-art{width:165px;height:165px;margin:0 auto 13px;object-fit:contain;display:block}
+.award-detail .locked-award{filter:grayscale(1);opacity:.45}
+.award-date{color:var(--muted);font-size:12px;font-weight:700}
+.award-celebration{background:#e1d7ff;text-align:center;overflow:hidden}
+.celebration-visual{position:relative;display:grid;place-items:center;height:190px;margin:0 0 5px}
+.celebration-visual .award-art{width:169px;height:169px;object-fit:contain}
+.celebration-visual .celebration-dog{position:absolute;width:107px;height:107px;bottom:0;right:9%}
+.confetti-glyph{position:absolute;left:8%;top:18%;font-size:36px;transform:rotate(-15deg)}
+.confetti-glyph.two{left:auto;right:11%;top:6%;font-size:29px;transform:rotate(16deg)}
+.new-award-label{font-size:12px;font-weight:700;color:#5e4d7b;margin-bottom:7px}
+.award-celebration .sheet-title{font-size:clamp(32px,8vw,40px);margin-bottom:5px}
+.award-celebration .sheet-action{background:var(--lime);border-color:var(--ink);color:var(--ink)}
+.legend-sheet-row{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.legend-sheet-row:last-child{border:0}.legend-sheet-row .route-dot{flex:none}
+.route-useful-sample{display:grid;place-items:center;background:var(--lime);border-radius:50%;width:30px;height:30px;border:1px solid var(--ink);font-size:24px}
+@media(min-width:700px){.path-mode .app-header{margin-bottom:16px}.shell.path-mode{padding-top:calc(20px + env(safe-area-inset-top))}.route-sheet{border-radius:30px 30px 0 0}}
+@media(max-width:360px){.route-heading h1{font-size:28px}.route-date-label strong{font-size:12px}.route-date-label small{font-size:9px}.label-right .route-date-label{left:42px}.label-left .route-date-label{right:42px}.route-date{width:43px;height:43px}.route-dot{width:30px;height:30px}.route-deco{width:64px;height:64px}.route-sheet{padding-left:16px;padding-right:16px}.route-dog.mascot{width:73px;height:73px;top:-57px;left:-15px}}
+@media(max-height:650px){.path-mode .app-header{margin-bottom:8px}.path-mode #path{gap:7px}.route-controls{gap:6px}.route-progress{padding:6px 9px}.route-heading h1{font-size:26px}}
+@media(prefers-reduced-motion:reduce){.route-sheet,.route-dog{animation:none!important}.route-progress-track span,.route-dot{transition:none!important}}
+@media(max-width:360px){.route-milestone{width:35px;height:35px}.route-milestone .award-art{width:29px;height:29px}.route-milestone.milestone-right{transform:translate(27px,-50%) rotate(5deg)}.route-milestone.milestone-left{transform:translate(-61px,-50%) rotate(-5deg)}}

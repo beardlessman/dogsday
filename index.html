@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1a1715">
+<title>Собачьи дни</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="route.css">
+<link rel="stylesheet" href="motion.css">
+<link rel="stylesheet" href="v4.css">
+<link rel="stylesheet" href="v5.css">
+<link rel="preload" as="image" href="assets/visuals/hero.webp">
+<link rel="preload" as="image" href="assets/visuals/hero-blink.webp">
+</head>
+<body>
+<main class="shell">
+<header class="app-header">
+  <a class="brand" href="#" aria-label="Собачьи дни, сегодня"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><b></b></span><span class="brand-name">Собачьи дни</span></a>
+  <div id="header-end"></div>
+</header>
+<section id="day" class="view"></section>
+<section id="path" class="view" hidden></section>
+<section id="history" class="view" hidden></section>
+<section id="stats" class="view" hidden></section>
+<nav class="nav" aria-label="Разделы"><div class="nav-indicator" aria-hidden="true"></div><button type="button" data-tab="day"><span class="nav-icon"></span><span>Сегодня</span></button><button type="button" data-tab="path"><span class="nav-icon"></span><span>Путь</span></button><button type="button" data-tab="history"><span class="nav-icon"></span><span>Дневник</span></button><button type="button" data-tab="stats"><span class="nav-icon"></span><span>Итоги</span></button></nav>
+<div id="notice" role="status" aria-live="polite"></div>
+<div id="overlays"></div>
+</main>
+<script src="route.js"></script>
+<script src="app.js"></script>
+</body></html>

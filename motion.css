@@ -1,0 +1,15 @@
+/* Примеры анимаций для дальнейшей интеграции. Не меняют логику приложения. */
+.dd-mascot { transform-origin: 50% 86%; }
+.dd-mascot--idle { animation: dd-idle 3s ease-in-out infinite; }
+.dd-mascot--moving { animation: dd-step .4s ease-in-out infinite alternate; }
+.dd-mascot--jump { animation: dd-jump .85s cubic-bezier(.25,.65,.3,1) both; }
+.dd-decoration--snow { animation: dd-snow 4s ease-in-out infinite; }
+.dd-decoration--leaf { animation: dd-leaf 5s ease-in-out infinite; }
+.dd-achievement--appear { animation: dd-pop .4s cubic-bezier(.2,1.3,.4,1) both; }
+@keyframes dd-idle {0%,100%{transform:scale(1)}50%{transform:scale(1.015,.985)}}
+@keyframes dd-step {from{transform:translateY(-2px) rotate(-1.5deg)}to{transform:translateY(1px) rotate(1.5deg)}}
+@keyframes dd-jump {0%,100%{transform:translateY(0)}20%{transform:scale(1.08,.94)}45%{transform:translateY(-16px) scale(.96,1.04)}72%{transform:translateY(0) scale(1.045,.965)}}
+@keyframes dd-snow {0%,100%{transform:translate(0,-5px);opacity:.85}50%{transform:translate(3px,4px);opacity:1}}
+@keyframes dd-leaf {0%,100%{transform:rotate(-5deg) translateY(-2px)}50%{transform:rotate(8deg) translateY(3px)}}
+@keyframes dd-pop {from{transform:scale(.7) translateY(5px);opacity:0}to{transform:scale(1);opacity:1}}
+@media(prefers-reduced-motion:reduce){.dd-mascot--idle,.dd-mascot--moving,.dd-mascot--jump,.dd-decoration--snow,.dd-decoration--leaf,.dd-achievement--appear{animation:none!important}}

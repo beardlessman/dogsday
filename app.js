@@ -50,9 +50,8 @@ const full=k=>fmt(dateOf(k),{day:'numeric',month:'long',year:'numeric'});
 const short=k=>fmt(dateOf(k),{day:'numeric',month:'long'});
 const firstUpper=s=>s[0].toUpperCase()+s.slice(1);
 const seeded=(k,n)=>Math.abs([...k].reduce((x,c)=>(x*31+c.charCodeAt(0))|0,0))%n;
-const urls=new Set(); function src(blob){const url=URL.createObjectURL(blob);urls.add(url);return url}
 const getEntry=k=>entries.find(e=>e.date===k);
-let entries=[],tab='day',draft=null,originalDraft=null,editQuestion=null,period='month',cursor=new Date(),historyKey=null,toastTimer,db,recording,pendingMic=false,busy=false,swipeBusy=false,previousTab='day',previousKey=null,demonstrated=false,justSaved=null,quoteOffset=0,renderTimer=null;
+let entries=[],tab='day',draft=null,originalDraft=null,editQuestion=null,period='month',cursor=new Date(),historyKey=null,toastTimer,db,dayStore,busy=false,swipeBusy=false,previousTab='day',previousKey=null,demonstrated=false,justSaved=null,quoteOffset=0,renderTimer=null,syncing=false,syncState='local',syncError='';
 const quotes=[
   'Не каждый день должен войти в историю.',
   'Сегодня можно просто быть.',
@@ -84,18 +83,19 @@ const moodOf=e=>typeof answerOf(e,'good')==='boolean'?answerOf(e,'good'):null;
 const usefulOf=e=>typeof answerOf(e,'useful')==='boolean'?answerOf(e,'useful'):null;
 const moodLabel=e=>moodOf(e)===null?'День отмечен':moodOf(e)?'Хороший день':'Плохой день';
 const notify=t=>{id('notice').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(()=>id('notice').textContent='',3500)};
-function open(){return new Promise((ok,fail)=>{const req=indexedDB.open('days-journal',1);req.onupgradeneeded=()=>req.result.createObjectStore('days',{keyPath:'date'});req.onsuccess=()=>ok(req.result);req.onerror=()=>fail(req.error)})}
-function tx(mode,act){return new Promise((ok,fail)=>{const t=db.transaction('days',mode),req=act(t.objectStore('days'));t.oncomplete=()=>ok(req.result);t.onerror=t.onabort=()=>fail(t.error??req.error)})}
-function load(){return tx('readonly',s=>s.getAll()).then(a=>entries=a.sort((a,b)=>b.date.localeCompare(a.date)))}
+async function open(){dayStore=createDayStore(createIdbBackend());db=await dayStore.open();return db}
+function load(){return dayStore.loadDays().then(a=>entries=a)}
+function syncLabel(){const status=googleStatus();if(!status.configured)return 'Локально на этом устройстве';if(syncState==='syncing')return 'Синхронизация с таблицей…';if(syncState==='offline')return 'Нет сети, запись сохранена локально';if(syncState==='error')return syncError||'Не удалось синхронизировать таблицу';if(status.connected&&status.spreadsheetId)return 'Таблица Google подключена';if(status.connected)return 'Google подключён, таблица ещё не создана';return 'Можно подключить Google Таблицу'}
+async function queueSync(interactive=false){if(syncing||!dayStore)return;syncing=true;syncState='syncing';try{const result=await syncWithGoogle({store:dayStore,questions:config(),settings:{name:appName(),schema_version:SCHEMA_VERSION},interactive});if(result.ok){await load();updateAchievements();syncState='synced';syncError='';if(!draft)render({animate:false})}else if(result.reason==='offline')syncState='offline';else syncState=googleStatus().connected?'needs-auth':'local'}catch(e){syncState='error';syncError=e.message||'Не удалось синхронизировать таблицу';if(interactive)notify(syncError)}finally{syncing=false}}
 function closeOverlay(){clearTimeout(fortuneTimer);id('overlays').replaceChildren()}
 function confirmDialog(title,message,yes,fn,other='Отмена'){const over=el('div','overlay'),box=el('div','dialog');over.setAttribute('role','dialog');over.setAttribute('aria-modal','true');over.setAttribute('aria-label',title);put(box,el('h2','',title),el('p','',message),button(yes,()=>{closeOverlay();fn()},'btn primary wide'),button(other,closeOverlay,'btn wide'));put(over,box);over.onclick=e=>{if(e.target===over)closeOverlay()};id('overlays').replaceChildren(over);box.querySelector('button').focus()}
-function changed(){if(!draft)return false;if(!originalDraft)return Object.values(draft.answers).some(v=>typeof v==='boolean')||!!draft.text.trim()||!!draft.photo||!!draft.audio;return JSON.stringify(draft.answers)!==JSON.stringify(Object.fromEntries(entryCards(originalDraft).map(q=>[q.id,answerOf(originalDraft,q.id)??null])))||['text','photo','audio'].some(k=>draft[k]!==originalDraft[k])}
-function locked(){return !!recording||pendingMic||busy||swipeBusy}
+function changed(){if(!draft)return false;if(!originalDraft)return Object.values(draft.answers).some(v=>typeof v==='boolean')||!!draft.text.trim();return JSON.stringify(draft.answers)!==JSON.stringify(Object.fromEntries(entryCards(originalDraft).map(q=>[q.id,answerOf(originalDraft,q.id)??null])))||draft.text!==(originalDraft.text||'')}
+function locked(){return busy||swipeBusy}
 function leaveEditor(next=previousTab,key=previousKey){if(locked()){notify('Сначала завершите текущее действие.');return}const go=()=>{if(next==='path'&&draft)setRouteAnchor(draft.date);draft=null;originalDraft=null;editQuestion=null;tab=next;historyKey=key;render();window.scrollTo(0,0)};if(changed())confirmDialog('Выйти из записи?','Несохранённые изменения пропадут.','Выйти без сохранения',go,'Продолжить запись');else go()}
 function switchTab(t,{key=null}={}){if(draft){leaveEditor(t,key);return}if(locked())return;if(t==='history')historyKey=key;if(t==='path'&&tab!==t)setRouteAnchor(key||today());justSaved=null;tab=t;render();window.scrollTo(0,0)}
-function begin(k){if(locked())return;if(k>today())return;previousTab=tab;previousKey=historyKey;const old=getEntry(k);originalDraft=old||null;const cards=(old?entryCards(old):config()).map(q=>({...q}));draft={...(old||{date:k,text:'',photo:null,audio:null}),cards,answers:Object.fromEntries(cards.map(q=>[q.id,old?answerOf(old,q.id)??null:null]))};textOpen=!!draft.text;editQuestion=null;demonstrated=false;tab='day';justSaved=null;render();window.scrollTo(0,0)}
+function begin(k){if(locked())return;if(k>today())return;previousTab=tab;previousKey=historyKey;const old=getEntry(k);originalDraft=old||null;const cards=(old?entryCards(old):config()).map(q=>({...q}));draft={...(old||{date:k,text:''}),cards,answers:Object.fromEntries(cards.map(q=>[q.id,old?answerOf(old,q.id)??null:null]))};textOpen=true;editQuestion=null;demonstrated=false;tab='day';justSaved=null;render();window.scrollTo(0,0)}
 function render({animate=true}={}){
-  document.querySelectorAll('audio').forEach(a=>a.pause?.());urls.forEach(u=>URL.revokeObjectURL(u));urls.clear();clearTimeout(renderTimer);clearInterval(quoteTimer);
+  clearTimeout(renderTimer);clearInterval(quoteTimer);
   const editing=!!draft&&tab==='day';$('.shell').classList.toggle('editing',editing);$('.shell').classList.toggle('path-mode',tab==='path'&&!editing);$('.shell').classList.toggle('home-mode',tab==='day'&&!editing);$('.shell').classList.toggle('inner-mode',tab!=='day'&&!editing);
   const headerEnd=id('header-end');headerEnd.replaceChildren();
   if(editing)headerEnd.append(iconButton('x','Закрыть запись',()=>leaveEditor()));
@@ -131,16 +131,9 @@ function renderEditor(n){
     stack.append(makeCard(key));n.append(stack);
   }else{const strip=el('div','complete-strip festive-strip'),line=seeded(draft.date,3);put(strip,put(el('div'),el('strong','',['День почти в кармане','Хвостом махнули!','Можно выдохнуть'][line]),el('small','','Сохрани этот день')));n.append(strip)}
   n.append(el('h2','composer-title','Что запомнилось?'));
-  const box=el('div','composer v5-composer'),controls=el('div','memory-actions');
-  const mic=iconButton(recording?'stop':'mic',recording?'Остановить запись':pendingMic?'Запрашиваем доступ к микрофону':'Записать голосовое',toggleRecord,'icon-btn target-circle voice-target'+(recording?' recording-stop':''));
-  mic.disabled=pendingMic||busy;const clip=picker();clip.classList.add('target-circle','photo-target');
-  put(controls,put(el('div','memory-action'),mic,el('span','',recording?'Остановить':'Голосовое')),put(el('div','memory-action'),clip,el('span','','Фотография')));box.append(controls);
-  if(draft.photo||draft.audio)box.append(media(draft,true));
-  if(recording){const w=el('div','waveform');for(let i=0;i<13;i++)w.append(el('i'));const bar=put(el('div','recording-bar'),el('span','','Запись'),w,el('span','','00:00'));const timer=bar.lastChild;const tick=()=>{if(!recording)return;const s=Math.floor((Date.now()-recording.started)/1000);timer.textContent=Math.floor(s/60).toString().padStart(2,'0')+':'+(s%60).toString().padStart(2,'0');renderTimer=setTimeout(tick,250)};tick();box.append(bar)}
-  const textBtn=put(button('',()=>{textOpen=!textOpen;render({animate:false});if(textOpen)id('memory')?.focus()},'text-memory'),icon('edit'),el('span','',textOpen?'Свернуть текст':draft.text?'Изменить текст':'Написать текст'),icon(textOpen?'down':'chevron'));box.append(textBtn);
-  if(textOpen){const area=el('textarea');area.id='memory';area.maxLength=5000;area.placeholder='Пара слов о сегодняшнем...';area.value=draft.text;area.setAttribute('aria-label','Воспоминание о дне');area.oninput=()=>{draft.text=area.value;area.style.height='auto';area.style.height=Math.min(230,Math.max(77,area.scrollHeight))+'px'};box.append(area)}
-  const ready=answered(draft);const send=put(button('Сохранить день',saveDay,'btn primary wide save-day'),icon('up'));send.disabled=!ready||busy||!!recording||pendingMic||!db;box.append(send);n.append(box);
-  if(pendingMic)n.append(el('p','composer-footer','Запрашиваем доступ к микрофону…'));
+  const box=el('div','composer v5-composer');
+  const area=el('textarea');area.id='memory';area.maxLength=5000;area.placeholder='Пара слов о сегодняшнем...';area.value=draft.text;area.setAttribute('aria-label','Воспоминание о дне');area.oninput=()=>{draft.text=area.value;area.style.height='auto';area.style.height=Math.min(230,Math.max(77,area.scrollHeight))+'px'};box.append(area);
+  const ready=answered(draft);const send=put(button('Сохранить день',saveDay,'btn primary wide save-day'),icon('up'));send.disabled=!ready||busy||!db;box.append(send);n.append(box);
 }
 function flyAnswer(key,value,source){const target=Array.from(id('day').querySelectorAll('.answer-chip')).find(b=>b.dataset.question===key);if(!target)return;target.classList.add('answer-arrive');if(window.matchMedia('(prefers-reduced-motion: reduce)').matches||!source)return;const a=source,b=target.getBoundingClientRect(),f=put(el('div','answer-fly '+(value?'yes':'no')),icon(value?'check':'x'),el('span','',target.textContent));f.style.left=a.left+a.width/2+'px';f.style.top=a.top+a.height/2+'px';document.body.append(f);f.animate([{transform:'translate(-50%,-50%) scale(1)',opacity:1},{transform:'translate('+ (b.left+b.width/2-a.left-a.width/2)+'px,'+(b.top+b.height/2-a.top-a.height/2)+'px) translate(-50%,-50%) scale(.55)',opacity:.2}],{duration:430,easing:'cubic-bezier(.2,.8,.2,1)'});setTimeout(()=>f.remove(),440)}
 function makeCard(key){
@@ -156,48 +149,21 @@ function makeCard(key){
   card.addEventListener('pointermove',e=>{if(!start||e.pointerId!==start.id)return;dx=e.clientX-start.x;dy=e.clientY-start.y;if(Math.abs(dx)>7&&Math.abs(dx)>Math.abs(dy)*.8)moved=true;if(moved)paint(dx,dy)});
   card.addEventListener('pointerup',e=>{if(!start)return;if(moved&&Math.abs(dx)>52&&Math.abs(dx)>Math.abs(dy)*.85){start=null;commit(dx>0)}else reset()});card.addEventListener('pointercancel',reset);card.addEventListener('lostpointercapture',()=>{if(start)reset()});return card
 }
-function picker(){const l=el('label','icon-btn picker');l.title='Прикрепить фотографию';l.append(icon('clip'));const input=el('input');input.type='file';input.accept='image/*';input.setAttribute('aria-label','Прикрепить фотографию');input.disabled=busy||pendingMic||!!recording;input.onchange=()=>{const f=input.files[0];if(!f||!draft)return;if(f.size>20*1024*1024){notify('Фото должно быть меньше 20 МБ.');return}if(!f.type.startsWith('image/')){notify('Выбери изображение.');return}draft.photo=f;render({animate:false})};l.append(input);return l}
-function media(entry,edit=false){const m=el('div','media');if(entry.photo){const i=el('img');i.alt='Фото дня';i.loading='lazy';i.src=src(entry.photo);const p=put(el('div','photo-wrap'),i);if(edit)p.append(iconButton('x','Убрать фото',()=>{if(!locked()){draft.photo=null;render({animate:false})}},'remove-media'));m.append(p)}
-  if(entry.audio){const p=put(el('div','audio-wrap'),audioPlayer(entry.audio));if(edit)p.append(iconButton('x','Убрать голосовую запись',()=>{if(!locked()){draft.audio=null;render({animate:false})}},'remove-media'));m.append(p)}return m}
-function audioPlayer(blob,cls=''){
-  const wrap=el('div','audio-player '+cls),a=el('audio');a.preload='metadata';a.src=src(blob);a.controls=false;
-  const play=iconButton('play','Воспроизвести голосовое',null,'audio-play icon-btn'),slider=el('input','audio-seek'),label=el('span','audio-time','0:00');
-  slider.type='range';slider.min='0';slider.max='100';slider.step='0.1';slider.value='0';slider.disabled=true;slider.setAttribute('aria-label','Позиция голосовой записи');
-  const duration=()=>Number.isFinite(a.duration)&&a.duration>0?a.duration:0;
-  const time=v=>Math.floor((v||0)/60)+':'+String(Math.floor((v||0)%60)).padStart(2,'0');
-  const update=()=>{const d=duration(),t=Number.isFinite(a.currentTime)?a.currentTime:0;slider.disabled=!d;slider.value=d?String(Math.min(100,t/d*100)):'0';slider.style.setProperty('--audio-pct',slider.value+'%');label.textContent=t>0?time(t)+(d?' / '+time(d):''):d?time(d):'0:00'};
-  const state=()=>{const active=!a.paused&&!a.ended;play.replaceChildren(icon(active?'pause':'play'));play.setAttribute('aria-label',active?'Пауза':'Воспроизвести голосовое')};
-  play.onclick=()=>{if(a.paused||a.ended){try{const p=a.play();p?.catch(()=>{wrap.classList.add('native');a.controls=true;notify('Не удалось запустить голосовое. Попробуй ещё раз.')})}catch(e){wrap.classList.add('native');a.controls=true}}else a.pause()};
-  slider.oninput=()=>{const d=duration();if(d)a.currentTime=Number(slider.value)*d/100;update()};
-  for(const name of ['loadedmetadata','durationchange','timeupdate','ended','play','pause'])a.addEventListener(name,()=>{update();state()});
-  put(wrap,play,slider,label,a);return wrap
-}
-async function toggleRecord(){
-  if(recording){if(recording.rec.state!=='inactive')recording.rec.stop();return}if(busy||swipeBusy||pendingMic)return;
-  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){notify('Микрофон недоступен. Открой сайт по HTTPS.');return}
-  let stream;pendingMic=true;render({animate:false});
-  try{stream=await navigator.mediaDevices.getUserMedia({audio:true});const rec=new MediaRecorder(stream),chunks=[],session={rec,stream,timer:null,started:Date.now(),failed:false};const stopTracks=()=>stream.getTracks().forEach(x=>x.stop());
-    rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
-    rec.onerror=()=>{session.failed=true;clearTimeout(session.timer);stopTracks();recording=null;notify('Не удалось записать голос.');render({animate:false})};
-    rec.onstop=()=>{clearTimeout(session.timer);stopTracks();const b=new Blob(chunks,{type:rec.mimeType||chunks[0]?.type||'audio/webm'});if(b.size&&!session.failed&&draft)draft.audio=b;else if(!session.failed)notify('Запись пустая. Попробуй ещё раз.');recording=null;render({animate:false})};
-    rec.start();recording=session;session.timer=setTimeout(()=>{if(rec.state!=='inactive')rec.stop()},120000);
-  }catch(e){stream?.getTracks().forEach(x=>x.stop());notify('Нет доступа к микрофону. Проверь разрешения браузера.')}finally{pendingMic=false;render({animate:false})}
-}
 function burst(){const b=el('div','saved-spark');for(let i=0;i<24;i++){const s=el('i'),a=i*Math.PI*2/24,r=75+Math.random()*165;s.style.setProperty('--x',Math.cos(a)*r+'px');s.style.setProperty('--y',Math.sin(a)*r+'px');s.style.setProperty('--r',Math.random()*350+'deg');b.append(s)}document.body.append(b);setTimeout(()=>b.remove(),900)}
 async function saveDay(){if(locked()||!draft||!db)return;if(!answered(draft)){notify('Сначала ответь на все вопросы.');return}
-  busy=true;let earnedNow=[];render({animate:false});try{const k=draft.date,fromPath=previousTab==='path';await tx('readwrite',s=>s.put({...draft,text:draft.text.trim()}));await load();earnedNow=updateAchievements();draft=null;originalDraft=null;editQuestion=null;tab=fromPath?'path':'history';if(fromPath)setRouteAnchor(k);historyKey=k;justSaved=k;window.scrollTo(0,0);burst()}catch(e){notify('Не удалось сохранить день. Проверь свободное место.')}finally{busy=false;render();if(earnedNow.length)showNewAchievements(earnedNow)}}
-function remove(k){confirmDialog('Удалить этот день?','Запись за '+short(k)+' будет удалена.','Удалить',async()=>{try{await tx('readwrite',s=>s.delete(k));await load();historyKey=null;justSaved=null;render();notify('Запись удалена.')}catch(e){notify('Не удалось удалить запись.')}})}
+  busy=true;let earnedNow=[];render({animate:false});try{const k=draft.date,fromPath=previousTab==='path';await dayStore.saveDay({...draft,text:draft.text.trim()});await load();earnedNow=updateAchievements();draft=null;originalDraft=null;editQuestion=null;tab=fromPath?'path':'history';if(fromPath)setRouteAnchor(k);historyKey=k;justSaved=k;window.scrollTo(0,0);burst();queueSync()}catch(e){notify('Не удалось сохранить день. Проверь свободное место.')}finally{busy=false;render();if(earnedNow.length)showNewAchievements(earnedNow)}}
+function remove(k){confirmDialog('Удалить этот день?','Запись за '+short(k)+' будет удалена.','Удалить',async()=>{try{await dayStore.deleteDay(k);await load();historyKey=null;justSaved=null;render();notify('Запись удалена.');queueSync()}catch(e){notify('Не удалось удалить запись.')}})}
 function badges(e){const b=el('div','badges');for(const q of entryCards(e)){const v=answerOf(e,q.id);if(typeof v==='boolean')b.append(el('span','pill'+(v?'':' off'),v?q.shortYes:q.shortNo))}return b}
 function renderHistory(n){
   const selected=historyKey&&getEntry(historyKey);
   if(selected){const back=put(button('',()=>{historyKey=null;justSaved=null;render();window.scrollTo(0,0)},'text-button'),icon('left'),el('span','','Все дни'));n.append(back);
     if(justSaved===selected.date){const banner=el('div','complete-strip festive-strip');put(banner,put(el('div'),el('strong','','День в коллекции!'),el('small','','Ещё один день сохранён')));n.append(banner)}
-    n.append(el('h1','page-title',full(selected.date)));const p=el('article','paper');p.append(badges(selected));if(selected.text)p.append(el('p','entryText',selected.text));if(selected.photo||selected.audio)p.append(media(selected));put(p,put(el('div','entry-actions'),put(button('Изменить',()=>begin(selected.date),'btn primary'),icon('edit')),button('Удалить',()=>remove(selected.date),'btn danger')));n.append(p);return}
+    n.append(el('h1','page-title',full(selected.date)));const p=el('article','paper');p.append(badges(selected));if(selected.text)p.append(el('p','entryText',selected.text));put(p,put(el('div','entry-actions'),put(button('Изменить',()=>begin(selected.date),'btn primary'),icon('edit')),button('Удалить',()=>remove(selected.date),'btn danger')));n.append(p);return}
   put(n,el('h1','page-title','Дневник'));
   const d=el('input');d.type='date';d.max=today();d.value=today();d.setAttribute('aria-label','Дата записи');
   const dateBtn=button('Открыть',()=>{if(!d.value||d.value>today()){notify('Выбери сегодняшнюю или прошедшую дату.');return}const e=getEntry(d.value);e?switchTab('history',{key:e.date}):begin(d.value)},'btn');put(n,put(el('div','archive-top'),d,dateBtn));
   if(!entries.length){const empty=el('div','empty-art');put(empty,dog(),el('h2','','Пока пусто'),el('p','','Первый день ждёт тебя.'),button('Отметить сегодня',()=>begin(today()),'btn primary wide'));n.append(empty);return}
-  const list=el('div','entry-list');entries.forEach(e=>{const item=button('',()=>switchTab('history',{key:e.date}),'entry-card'),dt=dateOf(e.date),tile=el('span','entry-date-tile '+(moodOf(e)===null?'neutral':moodOf(e)?'good':'bad')),info=el('div','entry-info');put(tile,el('strong','',String(dt.getDate())),el('span','',fmt(dt,{month:'short'})));put(info,el('h3','',firstUpper(fmt(dt,{weekday:'long'}))+' · '+dt.getFullYear()),badges(e));if(e.text)info.append(el('p','entryText',e.text));if(e.photo||e.audio){const attachments=el('div','entry-attachments');if(e.photo)attachments.append(put(el('span'),icon('image'),el('span','','Фото')));if(e.audio)attachments.append(put(el('span'),icon('mic'),el('span','','Голосовое')));info.append(attachments)}put(item,tile,info,icon('chevron'));list.append(item)});n.append(list)
+  const list=el('div','entry-list');entries.forEach(e=>{const item=button('',()=>switchTab('history',{key:e.date}),'entry-card'),dt=dateOf(e.date),tile=el('span','entry-date-tile '+(moodOf(e)===null?'neutral':moodOf(e)?'good':'bad')),info=el('div','entry-info');put(tile,el('strong','',String(dt.getDate())),el('span','',fmt(dt,{month:'short'})));put(info,el('h3','',firstUpper(fmt(dt,{weekday:'long'}))+' · '+dt.getFullYear()),badges(e));if(e.text)info.append(el('p','entryText',e.text));put(item,tile,info,icon('chevron'));list.append(item)});n.append(list)
 }
 function renderStats(n){
   n.append(put(el('div','page-head'),el('h1','page-title','Итоги'),iconButton('award','Достижения',openAchievements)));
@@ -259,12 +225,19 @@ function openSettings(){
   working.forEach((q,i)=>{const head=put(el('div','setting-card-head'),el('strong','','Карточка '+(i+1)));const up=iconButton('up','Переместить выше',()=>{[working[i-1],working[i]]=[working[i],working[i-1]];draw()},'icon-btn small-setting');up.disabled=i===0;const down=iconButton('down','Переместить ниже',()=>{[working[i+1],working[i]]=[working[i],working[i+1]];draw()},'icon-btn small-setting');down.disabled=i===working.length-1;const del=iconButton('trash','Удалить вопрос',()=>{working.splice(i,1);draw()},'icon-btn small-setting');put(head,up,down,del);
    const title=field(q.title,'Вопрос',v=>{q.title=v;if(q.id!=='good'&&q.id!=='useful')q.waiting=v},95),yes=field(q.yes,'Положительный ответ',v=>{q.yes=v;q.shortYes=v},35),no=field(q.no,'Отрицательный ответ',v=>{q.no=v;q.shortNo=v},35);put(list,put(el('div','setting-card'),head,title,put(el('div','setting-answers'),put(el('label'),el('span','','Положительный'),yes),put(el('label'),el('span','','Отрицательный'),no))))})
  }draw();
- const save=button('Сохранить настройки',()=>{if(!name.trim()){notify('Введи название приложения');return}if(!working.length){notify('Добавь хотя бы один вопрос');return}if(working.some(q=>!q.title.trim()||!q.yes.trim()||!q.no.trim())){notify('Заполни все поля карточек');return}prefs={name:name.trim(),cards:working.map(q=>{const before=originalCards.find(x=>x.id===q.id)||(questions[q.id]&&{id:q.id,...questions[q.id]});const modified=before&&['title','yes','no'].some(k=>q[k].trim()!==before[k].trim());return {...q,id:modified?'q-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7):q.id,title:q.title.trim(),yes:q.yes.trim(),no:q.no.trim(),shortYes:modified?q.yes.trim():q.shortYes.trim(),shortNo:modified?q.no.trim():q.shortNo.trim(),waiting:modified?q.title.trim():q.waiting.trim()}})};writeLocal('dog-days:settings-v5',prefs);closeOverlay();render({animate:false});notify('Настройки сохранены')},'btn primary wide sheet-action');
+ const save=button('Сохранить настройки',()=>{if(!name.trim()){notify('Введи название приложения');return}if(!working.length){notify('Добавь хотя бы один вопрос');return}if(working.some(q=>!q.title.trim()||!q.yes.trim()||!q.no.trim())){notify('Заполни все поля карточек');return}prefs={name:name.trim(),cards:working.map(q=>{const before=originalCards.find(x=>x.id===q.id)||(questions[q.id]&&{id:q.id,...questions[q.id]});const modified=before&&['title','yes','no'].some(k=>q[k].trim()!==before[k].trim());return {...q,id:modified?'q-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7):q.id,title:q.title.trim(),yes:q.yes.trim(),no:q.no.trim(),shortYes:modified?q.yes.trim():q.shortYes.trim(),shortNo:modified?q.no.trim():q.shortNo.trim(),waiting:modified?q.title.trim():q.waiting.trim()}})};writeLocal('dog-days:settings-v5',prefs);closeOverlay();render({animate:false});notify('Настройки сохранены');queueSync()},'btn primary wide sheet-action');
+ const status=googleStatus();
+ const dataNote=el('p','sheet-muted settings-export-note',syncLabel()+'. Записи можно открыть в Google Таблице, CSV или Markdown. Разработчик приложения эти данные не хранит.');
+ const connectBtn=button(status.connected?'Синхронизировать сейчас':'Подключить Google Таблицу',async()=>{try{if(!status.configured){notify('Укажите Google Client ID в config.js');return}if(!status.connected)await connectGoogle();await queueSync(true);closeOverlay();openSettings();notify(googleStatus().spreadsheetId?'Таблица синхронизирована.':'Не удалось создать таблицу.')}catch(e){notify(e.message||'Не удалось подключить Google.')}},'btn wide');
+ const openSheet=status.spreadsheetUrl?put(button('',()=>window.open(status.spreadsheetUrl,'_blank','noopener'),'btn wide settings-export'),icon('book'),el('span','','Открыть таблицу')):null;
+ const disconnectBtn=status.connected?button('Отключить Google',async()=>{await disconnectGoogle();syncState='local';closeOverlay();openSettings();notify('Google отключён. Локальные записи остались на устройстве.')},'btn wide'):null;
+ const csvBtn=put(button('',exportCsv,'btn wide settings-export'),icon('download'),el('span','','Экспорт CSV'));
  const exportBtn=put(button('',exportDiary,'btn wide settings-export'),icon('download'),el('span','','Экспорт дневника'));
- put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),el('p','sheet-muted settings-export-note','Записи хранятся только на этом устройстве. Markdown-файл сохраняет даты, ответы и текстовые заметки. Фото и голосовые остаются в приложении.'),exportBtn)
+ put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),dataNote,connectBtn,openSheet,disconnectBtn,csvBtn,exportBtn)
 }
 function mdEscape(s){return String(s??'').replace(/\\/g,'\\\\').replace(/([`*_{}\[\]#])/g,'\\$1')}
 const dmy=k=>{const [y,m,d]=k.split('-');return d+'.'+m+'.'+y};
+const dayAnchor=k=>dmy(k).replace(/\./g,'');
 function diaryMarkdown(){
  const ordered=[...entries].sort((a,b)=>a.date.localeCompare(b.date)),lines=['# '+mdEscape(appName()),'','Экспорт: '+full(today()),'Записей: '+ordered.length,''];
  if(!ordered.length){lines.push('Пока нет записей.','');return lines.join('\n')}
@@ -272,34 +245,38 @@ function diaryMarkdown(){
  for(const e of ordered){const y=e.date.slice(0,4),m=Number(e.date.slice(5,7))-1;if(!years.has(y))years.set(y,new Map());const months=years.get(y);if(!months.has(m))months.set(m,[]);months.get(m).push(e)}
  lines.push('## Оглавление','');
  for(const [y,months] of years){
-  lines.push('- '+y);
-  for(const m of months.keys())lines.push('  - ['+monthNames[m]+'](#'+y+'-'+String(m+1).padStart(2,'0')+')');
+  const yearDays=[...months.values()].flat();
+  lines.push('- ['+y+'](#'+dayAnchor(yearDays[0].date)+')');
+  for(const [m,days] of months){
+   lines.push('  - ['+monthNames[m]+'](#'+dayAnchor(days[0].date)+')');
+   for(const e of days)lines.push('    - ['+dmy(e.date)+'](#'+dayAnchor(e.date)+')');
+  }
  }
  lines.push('');
- for(const [y,months] of years){
-  for(const [m,days] of months){
-   lines.push('<a id="'+y+'-'+String(m+1).padStart(2,'0')+'"></a>','');
-   for(const e of days){
-    lines.push('## '+dmy(e.date),'');
-    for(const q of entryCards(e)){const v=answerOf(e,q.id);if(typeof v==='boolean')lines.push('- **'+mdEscape(q.title)+'**: '+mdEscape(v?q.yes:q.no))}
-    const text=(e.text||'').trim();if(text)lines.push('',text);
-    const extras=[];if(e.photo)extras.push('фото');if(e.audio)extras.push('голосовое');
-    if(extras.length)lines.push('','Вложения: '+extras.join(', ')+' (файлы остаются в приложении).');
-    lines.push('');
-   }
-  }
+ for(const e of ordered){
+  lines.push('## '+dmy(e.date),'');
+  for(const q of entryCards(e)){const v=answerOf(e,q.id);if(typeof v==='boolean')lines.push('- **'+mdEscape(q.title)+'**: '+mdEscape(v?q.yes:q.no))}
+  const text=(e.text||'').trim();if(text)lines.push('',text);
+  lines.push('');
  }
  return lines.join('\n')
 }
+function downloadFile(name,content,type){const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
 function exportDiary(){
  try{
-  const blob=new Blob([diaryMarkdown()],{type:'text/markdown;charset=utf-8'}),url=URL.createObjectURL(blob),a=el('a');
-  a.href=url;a.download='dnevnik-'+today()+'.md';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  downloadFile('dnevnik-'+today()+'.md',diaryMarkdown(),'text/markdown;charset=utf-8');
   notify(entries.length?'Дневник экспортирован в Markdown.':'Пустой дневник сохранён в Markdown.')
  }catch(e){notify('Не удалось экспортировать дневник.')}
+}
+function exportCsv(){
+ try{
+  downloadFile('dnevnik-'+today()+'.csv',daysToCsv(entries,config()),'text/csv;charset=utf-8');
+  notify(entries.length?'Дневник экспортирован в CSV.':'Пустой дневник сохранён в CSV.')
+ }catch(e){notify('Не удалось экспортировать CSV.')}
 }
 
 document.querySelectorAll('nav button').forEach((b,i)=>{b.querySelector('.nav-icon').append(icon(['sun','path','book','chart'][i]));b.onclick=()=>switchTab(b.dataset.tab)});
 $('.brand').onclick=e=>{e.preventDefault();switchTab('day')};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(id('overlays').childElementCount)closeOverlay();else if(draft)leaveEditor()}});
-(async()=>{try{db=await open();await load();updateAchievements()}catch(e){notify('Хранилище недоступно. Открой сайт в обычной вкладке браузера.')}render()})();
+window.addEventListener('online',()=>queueSync());
+(async()=>{try{db=await open();await load();updateAchievements();queueSync()}catch(e){notify('Хранилище недоступно. Открой сайт в обычной вкладке браузера.')}render()})();

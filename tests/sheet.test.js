@@ -1,0 +1,134 @@
+'use strict';
+const {describe, it} = require('node:test');
+const assert = require('node:assert/strict');
+const sheet = require('../sheet.js');
+
+const questions = [
+  {id: 'good', title: 'Как прошёл твой день?', yes: 'Хорошо', no: 'Плохо', shortYes: 'Хороший день', shortNo: 'Плохой день', waiting: 'Настроение', color: '#3d271b'},
+  {id: 'useful', title: 'Было что-то полезное?', yes: 'Да, было', no: 'Не было', shortYes: 'Было полезное', shortNo: 'Без полезного', waiting: 'Польза', color: '#2a342c'}
+];
+
+describe('sheet schema', () => {
+  it('uses stable q_ columns for question ids', () => {
+    assert.equal(sheet.flagColumn('good'), 'q_good');
+    assert.equal(sheet.flagColumn('q-abc'), 'q_q-abc');
+  });
+
+  it('writes days with TRUE/FALSE flags, note and updated_at', () => {
+    const rows = sheet.daysToRows([
+      {date: '2026-12-24', text: 'гуляли', answers: {good: true, useful: false}, cards: questions, updatedAt: '2026-12-24T10:00:00.000Z'}
+    ], questions);
+    assert.deepEqual(rows[0], ['date', 'note', 'q_good', 'q_useful', 'updated_at']);
+    assert.deepEqual(rows[1], ['2026-12-24', 'гуляли', 'TRUE', 'FALSE', '2026-12-24T10:00:00.000Z']);
+  });
+
+  it('reads flags from TRUE/FALSE, checkboxes and empty cells', () => {
+    const days = sheet.rowsToDays([
+      ['date', 'note', 'q_good', 'q_useful', 'updated_at'],
+      ['2026-12-24', 'правка в таблице', true, 'FALSE', '2026-12-24T12:00:00.000Z'],
+      ['2026-12-23', '', 'TRUE', '', '']
+    ], questions);
+    assert.equal(days[0].text, 'правка в таблице');
+    assert.equal(days[0].answers.good, true);
+    assert.equal(days[0].answers.useful, false);
+    assert.equal(days[1].answers.good, true);
+    assert.equal(days[1].answers.useful, undefined);
+  });
+
+  it('reads Sheets serial dates as YYYY-MM-DD', () => {
+    const days = sheet.rowsToDays([
+      ['date', 'note', 'q_good', 'updated_at'],
+      [46380, 'из таблицы', 'TRUE', 46380.5]
+    ], questions);
+    assert.equal(days.length, 1);
+    assert.equal(days[0].date, '2026-12-24');
+    assert.equal(days[0].text, 'из таблицы');
+    assert.equal(days[0].updatedAt, '2026-12-24T12:00:00.000Z');
+  });
+
+  it('reads serial and locale date strings from the sheet', () => {
+    const days = sheet.rowsToDays([
+      ['date', 'note', 'updated_at'],
+      ['46380', 'serial text', '2026-12-24T08:00:00.000Z'],
+      ['24.12.2026', 'ru locale', '2026-12-24T09:00:00.000Z']
+    ], questions);
+    assert.deepEqual(days.map(entry => entry.date), ['2026-12-24', '2026-12-24']);
+    assert.equal(days[0].text, 'serial text');
+    assert.equal(days[1].text, 'ru locale');
+  });
+
+  it('round-trips questions and settings sheets', () => {
+    const qRows = sheet.questionsToRows(questions);
+    assert.deepEqual(qRows[0], ['id', 'title', 'yes', 'no', 'order']);
+    assert.equal(sheet.rowsToQuestions(qRows)[1].id, 'useful');
+    const sRows = sheet.settingsToRows({name: 'Собачьи дни', schema_version: 1});
+    assert.deepEqual(sheet.rowsToSettings(sRows), {name: 'Собачьи дни', schema_version: '1'});
+  });
+});
+
+describe('merge', () => {
+  it('keeps unsynced local days even if the sheet is older', () => {
+    const merged = sheet.mergeDays(
+      [{date: '2026-12-24', text: 'локально', answers: {good: true}, dirty: true, updatedAt: '2026-12-24T09:00:00.000Z'}],
+      [{date: '2026-12-24', text: 'таблица', answers: {good: false}, updatedAt: '2026-12-24T11:00:00.000Z'}],
+      []
+    );
+    assert.equal(merged[0].text, 'локально');
+  });
+
+  it('picks the later updated_at when both sides are clean', () => {
+    const merged = sheet.mergeDays(
+      [{date: '2026-12-24', text: 'локально', answers: {good: true}, dirty: false, updatedAt: '2026-12-24T09:00:00.000Z'}],
+      [{date: '2026-12-24', text: 'таблица', answers: {good: false}, updatedAt: '2026-12-24T11:00:00.000Z'}],
+      []
+    );
+    assert.equal(merged[0].text, 'таблица');
+    assert.equal(merged[0].answers.good, false);
+  });
+
+  it('adds remote-only days and drops clean local days missing from the sheet', () => {
+    const merged = sheet.mergeDays(
+      [{date: '2026-12-20', text: 'удалён в таблице', answers: {good: true}, dirty: false, updatedAt: '2026-12-20T09:00:00.000Z'}],
+      [{date: '2026-12-21', text: 'из таблицы', answers: {good: true}, updatedAt: '2026-12-21T09:00:00.000Z'}],
+      []
+    );
+    assert.deepEqual(merged.map(e => e.date), ['2026-12-21']);
+  });
+
+  it('applies pending local deletes', () => {
+    const merged = sheet.mergeDays(
+      [{date: '2026-12-24', text: 'ещё локально', answers: {good: true}, dirty: true, updatedAt: '2026-12-24T09:00:00.000Z'}],
+      [{date: '2026-12-24', text: 'таблица', answers: {good: true}, updatedAt: '2026-12-24T08:00:00.000Z'}],
+      ['2026-12-24']
+    );
+    assert.equal(merged.length, 0);
+  });
+});
+
+describe('csv and migration', () => {
+  it('exports days as CSV that other apps can open', () => {
+    const csv = sheet.daysToCsv([
+      {date: '2026-12-24', text: 'кофе, плед', answers: {good: true, useful: false}, cards: questions, updatedAt: '2026-12-24T10:00:00.000Z'}
+    ], questions);
+    assert.match(csv, /^date,note,q_good,q_useful,updated_at\n/);
+    assert.match(csv, /"кофе, плед"/);
+  });
+
+  it('strips photo and audio from old IndexedDB records', () => {
+    const migrated = sheet.migrateEntry({
+      date: '2026-12-01',
+      text: 'старый день',
+      good: true,
+      useful: false,
+      photo: {size: 12},
+      audio: {size: 8}
+    });
+    assert.equal(migrated.date, '2026-12-01');
+    assert.equal(migrated.text, 'старый день');
+    assert.equal(migrated.answers.good, true);
+    assert.equal(migrated.answers.useful, false);
+    assert.equal(migrated.photo, undefined);
+    assert.equal(migrated.audio, undefined);
+    assert.equal(migrated.dirty, true);
+  });
+});

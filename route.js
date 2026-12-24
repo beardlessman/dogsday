@@ -24,8 +24,6 @@ function readLocal(key,fallback){try{const v=localStorage.getItem(key);return v=
 function writeLocal(key,value){try{localStorage.setItem(key,JSON.stringify(value))}catch{}}
 const awardData=[
  {id:'first-week',title:'Первая неделя',description:'Семь отмеченных дней — семь кусочков твоей истории.'},
- {id:'first-photo',title:'Фото на память',description:'Добавить первую фотографию к записи.'},
- {id:'first-voice',title:'Голос из прошлого',description:'Сохранить первую голосовую заметку.'},
  {id:'first-month',title:'Первый месяц',description:'Отметить тридцать дней в любом ритме.'},
  {id:'season-change',title:'Смена сезона',description:'Записать дни в двух разных временах года.'},
  {id:'year-completed',title:'Кругосветка',description:'Добраться до конца года, в котором есть хотя бы одна запись.'},
@@ -37,10 +35,7 @@ const awardData=[
  {id:'days-50',title:'Полтинник',description:'Собрать 50 записей.',ico:'calendar',tone:'gold'},
  {id:'days-100',title:'Соточка',description:'Собрать 100 записей.',ico:'trophy',tone:'coral'},
  {id:'days-200',title:'Марафонец в тапках',description:'Собрать 200 записей.',ico:'path',tone:'sky'},
- {id:'photo-10',title:'Папарацци',description:'Добавить фото в десять записей.',ico:'camera',tone:'violet'},
- {id:'voice-10',title:'Свой подкаст',description:'Записать голосовое в десять дней.',ico:'mic',tone:'sky'},
  {id:'text-10',title:'Пёс-писатель',description:'Написать десять текстовых заметок.',ico:'edit',tone:'gold'},
- {id:'multimedia',title:'Полный фарш',description:'Добавить текст, фото и голосовое в один день.',ico:'sparkle',tone:'coral'},
  {id:'good-10',title:'Солнце светит',description:'Отметить десять хороших дней.',ico:'sun',tone:'gold'},
  {id:'useful-10',title:'Деловая колбаса',description:'Отметить десять дней с пользой.',ico:'zap',tone:'violet'}
 ];
@@ -50,15 +45,13 @@ function calculateAwards(source,now){
   const ordered=[...source].sort((a,b)=>a.date.localeCompare(b.date)),result={};
   if(ordered.length>=7)result['first-week']=ordered[6].date;
   if(ordered.length>=30)result['first-month']=ordered[29].date;
-  const photo=ordered.find(e=>e.photo),voice=ordered.find(e=>e.audio);
-  if(photo)result['first-photo']=photo.date;if(voice)result['first-voice']=voice.date;
   if(ordered.length){const firstSeason=seasonOf(dateOf(ordered[0].date)),second=ordered.find(e=>seasonOf(dateOf(e.date))!==firstSeason);if(second)result['season-change']=second.date;
     const complete=ordered.find(e=>e.date.endsWith('-12-31')||e.date.slice(0,4)<now.slice(0,4));
     if(complete){const end=complete.date.slice(0,4)+'-12-31';if(end<=now)result['year-completed']=end}
   }
   const nth=(id,arr,count)=>{if(arr.length>=count)result[id]=arr[count-1].date};
   nth('first-day',ordered,1);nth('days-50',ordered,50);nth('days-100',ordered,100);nth('days-200',ordered,200);
-  nth('photo-10',ordered.filter(e=>e.photo),10);nth('voice-10',ordered.filter(e=>e.audio),10);nth('text-10',ordered.filter(e=>e.text?.trim()),10);nth('multimedia',ordered.filter(e=>e.text?.trim()&&e.photo&&e.audio),1);
+  nth('text-10',ordered.filter(e=>e.text?.trim()),10);
   nth('good-10',ordered.filter(e=>moodOf(e)===true),10);nth('useful-10',ordered.filter(e=>usefulOf(e)===true),10);
   let run=0,prev=null;for(const e of ordered){run=prev&&Math.round((dateOf(e.date)-dateOf(prev))/86400000)===1?run+1:1;prev=e.date;for(const n of [3,7,14,30])if(run>=n&&!result['streak-'+n])result['streak-'+n]=e.date}
   return result
@@ -79,9 +72,7 @@ function openRouteDate(k){
  put(sheet,el('div','sheet-date-label',firstUpper(fmt(dateOf(k),{weekday:'long'}))),el('h2','sheet-title',short(k)));
  if(e){
    sheet.append(badges(e));if(e.text)sheet.append(el('p','sheet-memory',e.text.length>280?e.text.slice(0,280)+'…':e.text));
-   if(e.photo){const img=el('img','sheet-photo');img.src=src(e.photo);img.alt='Фото дня';sheet.append(img)}
-   if(e.audio){sheet.append(audioPlayer(e.audio,'sheet-audio'))}
-   if(!e.text&&!e.photo&&!e.audio)sheet.append(el('p','sheet-muted','День отмечен.'));
+   if(!e.text)sheet.append(el('p','sheet-muted','День отмечен.'));
    put(sheet,put(button('Открыть день',()=>{closeOverlay();switchTab('history',{key:k})},'btn primary wide sheet-action'),icon('right')));
  }else{
    const empty=el('div','sheet-empty');put(empty,dog('',k===today()?'neutral':'sleeping'),put(el('div'),el('strong','',k===today()?'Как прошёл твой день?':'День без записи'),el('p','',k===today()?'Отметь его, пока он здесь.':'Можно вернуться к нему в любой момент.')));sheet.append(empty);
@@ -99,7 +90,7 @@ function openAchievements(){
 }
 function showAwardDetail(aid){const a=awardData.find(x=>x.id===aid);if(!a)return;const {sheet}=makeSheet(a.title,'award-detail');const yes=!!earnedAwards[aid];put(sheet,awardImage(aid,yes?'dd-achievement--appear':'locked-award'),el('h2','sheet-title',a.title),el('p','sheet-muted',a.description));if(yes)sheet.append(el('p','award-date','Открыто '+short(earnedAwards[aid])));put(sheet,button('Все достижения',openAchievements,'btn primary wide sheet-action'))}
 function showNewAchievements(ids){let pos=0;function draw(){const a=awardData.find(x=>x.id===ids[pos]);if(!a)return;const {sheet}=makeSheet(a.title,'award-celebration');const visual=el('div','celebration-visual');put(visual,el('span','confetti-glyph one','✷'),awardImage(a.id,'dd-achievement--appear'),dog('celebration-dog dd-mascot--jump','jumping'),el('span','confetti-glyph two','✦'));put(sheet,visual,el('div','new-award-label','Новое достижение'),el('h2','sheet-title',a.title+'!'),el('p','sheet-muted',a.description),button(pos<ids.length-1?'Следующее':'Продолжить путь',()=>{if(++pos<ids.length)draw();else closeOverlay()},'btn primary wide sheet-action'));burst()}draw()}
-function showMapLegend(){const {sheet}=makeSheet('Цвета маршрута','legend-sheet');sheet.append(el('h2','sheet-title','Дни на карте'));const data=[['good','Хороший день','check'],['bad','Плохой день','minus'],['neutral','Отмечен (свои вопросы)','check'],['missed','Без записи',null],['future','Будущая дата','lock']];for(const [cls,label,ico] of data){const circle=el('span','route-dot '+cls);if(ico)circle.append(icon(ico));sheet.append(put(el('div','legend-sheet-row'),circle,el('strong','',label)))}sheet.append(put(el('div','legend-sheet-row'),el('span','route-useful-sample','•'),el('strong','','Маленькая точка — было что-то полезное')));sheet.append(put(el('div','legend-sheet-row'),icon('mic'),el('strong','','Голосовое сообщение')),put(el('div','legend-sheet-row'),icon('image'),el('strong','','Фотография')))}
+function showMapLegend(){const {sheet}=makeSheet('Цвета маршрута','legend-sheet');sheet.append(el('h2','sheet-title','Дни на карте'));const data=[['good','Хороший день','check'],['bad','Плохой день','minus'],['neutral','Отмечен (свои вопросы)','check'],['missed','Без записи',null],['future','Будущая дата','lock']];for(const [cls,label,ico] of data){const circle=el('span','route-dot '+cls);if(ico)circle.append(icon(ico));sheet.append(put(el('div','legend-sheet-row'),circle,el('strong','',label)))}sheet.append(put(el('div','legend-sheet-row'),el('span','route-useful-sample','•'),el('strong','','Маленькая точка — было что-то полезное')))}
 function monthLayout(y){let top=0;const out=[];for(let m=11;m>=0;m--){const days=new Date(y,m+1,0).getDate(),height=MONTH_HEAD+days*DAY_SPACING+MONTH_TAIL;out.push({m,days,top,height});top+=height}return out}
 function dayY(mInfo,day){return MONTH_HEAD+(mInfo.days-day+.5)*DAY_SPACING}
 function renderRoute(n){
@@ -133,11 +124,10 @@ function renderRoute(n){
      const e=map.get(p.k),current=p.k===now,future=p.k>now,cls=future?'future':e?moodOf(e)===null?'neutral':moodOf(e)?'good':'bad':'missed';
      const date=button('',()=>openRouteDate(p.k),'route-date '+(p.x<50?'label-right':'label-left')+(current?' today':'')+(future?' locked':'')+(e?' recorded':''));
      date.style.top=p.y+'px';date.style.left=p.x+'%';date.dataset.date=p.k;date.disabled=future;if(current)date.setAttribute('aria-current','date');
-     date.setAttribute('aria-label',full(p.k)+(future?', будущая дата':current?', сегодня':'')+(e?(', '+moodLabel(e).toLowerCase())+(usefulOf(e)?', было полезное':'')+(e.audio?', голосовое':'')+(e.photo?', фотография':''):', без записи'));
+     date.setAttribute('aria-label',full(p.k)+(future?', будущая дата':current?', сегодня':'')+(e?(', '+moodLabel(e).toLowerCase())+(usefulOf(e)?', было полезное':''):', без записи'));
      const circle=el('span','route-dot '+cls+(current?' current-dot':''));if(future)circle.append(icon('lock'));else if(e)circle.append(icon(moodOf(e)===false?'minus':'check'));else if(current)circle.append(el('span','route-current-center'));
      if(usefulOf(e))circle.append(el('i','useful-mark'));
      const label=el('span','route-date-label');put(label,el('strong','',p.d.getDate()+' '+shortMonths[m]));if(current)label.append(el('small','today-tag','Сегодня'));else if(e)label.append(el('small','',moodLabel(e)));
-     if(e?.audio||e?.photo){const media=el('span','route-media');if(e.audio)media.append(put(el('span','route-media-icon'),icon('mic')));if(e.photo)media.append(put(el('span','route-media-icon'),icon('image')));label.append(media)}
      put(date,circle,label);
      if(current){dogNode=dog('route-dog'+(justSaved===now?' route-happy':' dd-mascot--idle'),justSaved===now?'happy':'neutral');dogNode.src=PATH_DOG;date.append(dogNode)}
      const awardsHere=awardData.filter(a=>earnedAwards[a.id]===p.k);

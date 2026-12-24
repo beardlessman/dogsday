@@ -7,7 +7,7 @@
 <title>Собачьи дни</title>
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" id="favicon-png" type="image/png" sizes="32x32" href="assets/favicon-32.png">
-<link rel="apple-touch-icon" id="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="apple-touch-icon" id="apple-touch-icon" href="assets/apple-touch-icon-centered.png">
 <script>
 (function () {
   var dark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -15,7 +15,7 @@
   var apple = document.getElementById('apple-touch-icon');
   function syncIcons() {
     favicon.href = dark.matches ? 'assets/favicon-32-dark.png' : 'assets/favicon-32.png';
-    apple.href = dark.matches ? 'assets/apple-touch-icon-dark.png' : 'assets/apple-touch-icon.png';
+    apple.href = dark.matches ? 'assets/apple-touch-icon-dark.png' : 'assets/apple-touch-icon-centered.png';
   }
   syncIcons();
   if (dark.addEventListener) dark.addEventListener('change', syncIcons);

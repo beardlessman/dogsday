@@ -36,7 +36,8 @@ const paths={
   award:'<circle cx="12" cy="9" r="6"/><path d="m9 15-2 6 5-2 5 2-2-6m-3-9 1 2 2 .3-1.5 1.5.3 2.2-1.8-1-2 1 .4-2.2-1.5-1.5 2-.3 1-2Z"/>',
   down:'<path d="m6 9 6 6 6-6"/>',
   minus:'<path d="M6 12h12"/>',
-  play:'<path d="M8 5l12 7-12 7Z" fill="currentColor" stroke="none"/>',pause:'<path d="M9 5v14m6-14v14" stroke-width="3"/>'
+  play:'<path d="M8 5l12 7-12 7Z" fill="currentColor" stroke="none"/>',pause:'<path d="M9 5v14m6-14v14" stroke-width="3"/>',
+  download:'<path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14"/>'
 };
 function icon(name){const wrap=el('span','icon');wrap.setAttribute('aria-hidden','true');wrap.innerHTML='<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">'+(paths[name]||'')+'</svg>';return wrap}
 function iconButton(name,label,fn,cls='icon-btn'){const b=button('',fn,cls);b.setAttribute('aria-label',label);b.title=label;b.append(icon(name));return b}
@@ -259,7 +260,43 @@ function openSettings(){
    const title=field(q.title,'Вопрос',v=>{q.title=v;if(q.id!=='good'&&q.id!=='useful')q.waiting=v},95),yes=field(q.yes,'Положительный ответ',v=>{q.yes=v;q.shortYes=v},35),no=field(q.no,'Отрицательный ответ',v=>{q.no=v;q.shortNo=v},35);put(list,put(el('div','setting-card'),head,title,put(el('div','setting-answers'),put(el('label'),el('span','','Положительный'),yes),put(el('label'),el('span','','Отрицательный'),no))))})
  }draw();
  const save=button('Сохранить настройки',()=>{if(!name.trim()){notify('Введи название приложения');return}if(!working.length){notify('Добавь хотя бы один вопрос');return}if(working.some(q=>!q.title.trim()||!q.yes.trim()||!q.no.trim())){notify('Заполни все поля карточек');return}prefs={name:name.trim(),cards:working.map(q=>{const before=originalCards.find(x=>x.id===q.id)||(questions[q.id]&&{id:q.id,...questions[q.id]});const modified=before&&['title','yes','no'].some(k=>q[k].trim()!==before[k].trim());return {...q,id:modified?'q-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7):q.id,title:q.title.trim(),yes:q.yes.trim(),no:q.no.trim(),shortYes:modified?q.yes.trim():q.shortYes.trim(),shortNo:modified?q.no.trim():q.shortNo.trim(),waiting:modified?q.title.trim():q.waiting.trim()}})};writeLocal('dog-days:settings-v5',prefs);closeOverlay();render({animate:false});notify('Настройки сохранены')},'btn primary wide sheet-action');
- put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save)
+ const exportBtn=put(button('',exportDiary,'btn wide settings-export'),icon('download'),el('span','','Экспорт дневника'));
+ put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),el('p','sheet-muted settings-export-note','Записи хранятся только на этом устройстве. Markdown-файл сохраняет даты, ответы и текстовые заметки. Фото и голосовые остаются в приложении.'),exportBtn)
+}
+function mdEscape(s){return String(s??'').replace(/\\/g,'\\\\').replace(/([`*_{}\[\]#])/g,'\\$1')}
+const dmy=k=>{const [y,m,d]=k.split('-');return d+'.'+m+'.'+y};
+function diaryMarkdown(){
+ const ordered=[...entries].sort((a,b)=>a.date.localeCompare(b.date)),lines=['# '+mdEscape(appName()),'','Экспорт: '+full(today()),'Записей: '+ordered.length,''];
+ if(!ordered.length){lines.push('Пока нет записей.','');return lines.join('\n')}
+ const years=new Map();
+ for(const e of ordered){const y=e.date.slice(0,4),m=Number(e.date.slice(5,7))-1;if(!years.has(y))years.set(y,new Map());const months=years.get(y);if(!months.has(m))months.set(m,[]);months.get(m).push(e)}
+ lines.push('## Оглавление','');
+ for(const [y,months] of years){
+  lines.push('- '+y);
+  for(const m of months.keys())lines.push('  - ['+monthNames[m]+'](#'+y+'-'+String(m+1).padStart(2,'0')+')');
+ }
+ lines.push('');
+ for(const [y,months] of years){
+  for(const [m,days] of months){
+   lines.push('<a id="'+y+'-'+String(m+1).padStart(2,'0')+'"></a>','');
+   for(const e of days){
+    lines.push('## '+dmy(e.date),'');
+    for(const q of entryCards(e)){const v=answerOf(e,q.id);if(typeof v==='boolean')lines.push('- **'+mdEscape(q.title)+'**: '+mdEscape(v?q.yes:q.no))}
+    const text=(e.text||'').trim();if(text)lines.push('',text);
+    const extras=[];if(e.photo)extras.push('фото');if(e.audio)extras.push('голосовое');
+    if(extras.length)lines.push('','Вложения: '+extras.join(', ')+' (файлы остаются в приложении).');
+    lines.push('');
+   }
+  }
+ }
+ return lines.join('\n')
+}
+function exportDiary(){
+ try{
+  const blob=new Blob([diaryMarkdown()],{type:'text/markdown;charset=utf-8'}),url=URL.createObjectURL(blob),a=el('a');
+  a.href=url;a.download='dnevnik-'+today()+'.md';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);
+  notify(entries.length?'Дневник экспортирован в Markdown.':'Пустой дневник сохранён в Markdown.')
+ }catch(e){notify('Не удалось экспортировать дневник.')}
 }
 
 document.querySelectorAll('nav button').forEach((b,i)=>{b.querySelector('.nav-icon').append(icon(['sun','path','book','chart'][i]));b.onclick=()=>switchTab(b.dataset.tab)});

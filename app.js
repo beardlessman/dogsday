@@ -239,7 +239,7 @@ function mdEscape(s){return String(s??'').replace(/\\/g,'\\\\').replace(/([`*_{}
 const dmy=k=>{const [y,m,d]=k.split('-');return d+'.'+m+'.'+y};
 const dayAnchor=k=>dmy(k).replace(/\./g,'');
 function diaryMarkdown(){
- const ordered=[...entries].sort((a,b)=>a.date.localeCompare(b.date)),lines=['# '+mdEscape(appName()),'','Экспорт: '+full(today()),'Записей: '+ordered.length,''];
+ const ordered=[...entries].sort((a,b)=>b.date.localeCompare(a.date)),lines=['# '+mdEscape(appName()),'','Экспорт: '+full(today()),'Записей: '+ordered.length,''];
  if(!ordered.length){lines.push('Пока нет записей.','');return lines.join('\n')}
  const years=new Map();
  for(const e of ordered){const y=e.date.slice(0,4),m=Number(e.date.slice(5,7))-1;if(!years.has(y))years.set(y,new Map());const months=years.get(y);if(!months.has(m))months.set(m,[]);months.get(m).push(e)}

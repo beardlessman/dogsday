@@ -50,6 +50,43 @@
     return String(value || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
   }
 
+  function columnLetter(index) {
+    let n = Number(index) + 1;
+    let out = '';
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      out = String.fromCharCode(65 + rem) + out;
+      n = Math.floor((n - 1) / 26);
+    }
+    return out;
+  }
+
+  function knownDayColumns(header) {
+    return (header || []).map((name, index) => ({name, index})).filter(item => item.name === 'date' || item.name === 'note' || item.name === 'updated_at' || String(item.name).startsWith('q_'));
+  }
+
+  function knownDayValues(values, header) {
+    return knownDayColumns(header).map(item => values?.[item.index] ?? '');
+  }
+
+  function dayRowRange(row, header) {
+    const known = knownDayColumns(header);
+    const start = known.length ? known[0].index : 0;
+    const end = known.length ? known[known.length - 1].index : 0;
+    return 'days!' + columnLetter(start) + row + ':' + columnLetter(end) + row;
+  }
+
+  function dayRowUpdates(row, values, header) {
+    const known = knownDayColumns(header);
+    const contiguous = known.every((item, i) => item.index === i);
+    if (contiguous) return [{range: dayRowRange(row, header), majorDimension: 'ROWS', values: [knownDayValues(values, header)]}];
+    return known.map(item => ({range: 'days!' + columnLetter(item.index) + row, majorDimension: 'ROWS', values: [[values?.[item.index] ?? '']]}));
+  }
+
+  function alignedDayValues(values, header) {
+    return (header || []).map((_, index) => values?.[index] ?? '');
+  }
+
   function createSheetsClient({fetchImpl, getToken}) {
     const fetchFn = fetchImpl || root.fetch.bind(root);
     return {
@@ -96,33 +133,98 @@
         const questionsValues = ranges[1]?.values || [];
         const questions = sheetApi.rowsToQuestions(questionsValues);
         const daysValues = ranges[0]?.values || [];
+        const settingsValues = ranges[2]?.values || [];
         return {
           days: sheetApi.rowsToDays(daysValues, questions),
           questions,
           questionsValues,
-          settings: sheetApi.rowsToSettings(ranges[2]?.values || []),
-          daysValues
+          settings: sheetApi.rowsToSettings(settingsValues),
+          daysValues,
+          settingsValues
         };
       },
-      async writeSpreadsheet(spreadsheetId, snapshot) {
+      async patchSpreadsheet(spreadsheetId, remote, snapshot) {
         const token = await getToken();
-        const days = sheetApi.daysToRows(snapshot.days || [], snapshot.questions || []);
-        const questions = sheetApi.questionsToRows(snapshot.questions || []);
-        const settings = sheetApi.settingsToRows(snapshot.settings || {schema_version: sheetApi.SCHEMA_VERSION});
-        await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/days!A:ZZ:clear', {method: 'POST', body: '{}'});
-        await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/questions!A:ZZ:clear', {method: 'POST', body: '{}'});
-        await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/settings!A:ZZ:clear', {method: 'POST', body: '{}'});
-        return apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchUpdate', {
-          method: 'POST',
-          body: JSON.stringify({
-            valueInputOption: 'RAW',
-            data: [
-              {range: 'days!A1', majorDimension: 'ROWS', values: days},
-              {range: 'questions!A1', majorDimension: 'ROWS', values: questions},
-              {range: 'settings!A1', majorDimension: 'ROWS', values: settings}
-            ]
-          })
-        });
+        const daysDelta = sheetApi.diffDays(remote.daysValues || [], snapshot.days || [], snapshot.questions || []);
+        const questionsDelta = sheetApi.diffQuestions(remote.questionsValues || [], snapshot.questions || []);
+        const settingsDelta = sheetApi.diffSettings(remote.settingsValues || [], snapshot.settings || {schema_version: sheetApi.SCHEMA_VERSION});
+        const data = [];
+        const appends = [];
+        const deletes = [];
+
+        if (daysDelta.empty) {
+          data.push({range: 'days!A1', majorDimension: 'ROWS', values: sheetApi.daysToRows(snapshot.days || [], snapshot.questions || [])});
+        } else {
+          const header = sheetApi.daysToRows([], snapshot.questions || [])[0];
+          const currentHeader = (remote.daysValues?.[0] || []).map(v => String(v ?? '').trim());
+          daysDelta.addedColumns.forEach((column, i) => {
+            const col = columnLetter(currentHeader.length + i);
+            data.push({range: 'days!' + col + '1', majorDimension: 'ROWS', values: [[column]]});
+          });
+          for (const write of daysDelta.columnWrites || []) {
+            const col = columnLetter(currentHeader.length + daysDelta.addedColumns.indexOf(write.column));
+            for (const cell of write.cells) {
+              data.push({range: 'days!' + col + cell.row, majorDimension: 'ROWS', values: [[cell.value]]});
+            }
+          }
+          for (const update of daysDelta.updates) {
+            data.push(...dayRowUpdates(update.row, update.values, daysDelta.header));
+          }
+          if (daysDelta.appends.length) appends.push({range: 'days!A1', values: daysDelta.appends.map(values => alignedDayValues(values, daysDelta.header.length ? daysDelta.header : header))});
+          deletes.push(...daysDelta.deletes.map(row => ({sheet: 'days', row})));
+        }
+
+        if (questionsDelta.empty) {
+          data.push({range: 'questions!A1', majorDimension: 'ROWS', values: sheetApi.questionsToRows(snapshot.questions || [])});
+        } else {
+          for (const update of questionsDelta.updates) {
+            data.push({range: 'questions!A' + update.row + ':E' + update.row, majorDimension: 'ROWS', values: [update.values]});
+          }
+          if (questionsDelta.appends.length) appends.push({range: 'questions!A1', values: questionsDelta.appends});
+          deletes.push(...questionsDelta.deletes.map(row => ({sheet: 'questions', row})));
+        }
+
+        if (settingsDelta.empty) {
+          data.push({range: 'settings!A1', majorDimension: 'ROWS', values: settingsDelta.values});
+        } else {
+          for (const update of settingsDelta.updates) {
+            data.push({range: 'settings!A' + update.row + ':B' + update.row, majorDimension: 'ROWS', values: [update.values]});
+          }
+        }
+
+        if (data.length) {
+          await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchUpdate', {
+            method: 'POST',
+            body: JSON.stringify({valueInputOption: 'RAW', data})
+          });
+        }
+        for (const item of appends) {
+          await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/' + item.range + ':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {
+            method: 'POST',
+            body: JSON.stringify({majorDimension: 'ROWS', values: item.values})
+          });
+        }
+        if (deletes.length) {
+          const meta = await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '?fields=sheets.properties');
+          const ids = Object.fromEntries((meta.sheets || []).map(item => [item.properties?.title, item.properties?.sheetId]));
+          const requests = deletes
+            .slice()
+            .sort((a, b) => b.row - a.row)
+            .map(item => ({
+              deleteDimension: {
+                range: {
+                  sheetId: ids[item.sheet],
+                  dimension: 'ROWS',
+                  startIndex: item.row - 1,
+                  endIndex: item.row
+                }
+              }
+            }));
+          await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + ':batchUpdate', {
+            method: 'POST',
+            body: JSON.stringify({requests})
+          });
+        }
       }
     };
   }
@@ -280,7 +382,7 @@
       if (!parsedQuestions.empty) mergedQuestions = parsedQuestions.questions;
     }
     if (remote.settings?.name && onRemotePrefs) onRemotePrefs({name: remote.settings.name, cards: mergedQuestions});
-    await client.writeSpreadsheet(sheet.spreadsheetId, {
+    await client.patchSpreadsheet(sheet.spreadsheetId, remote, {
       days: merged.map(e => ({...e, dirty: false})),
       questions: mergedQuestions,
       settings: {name: settings?.name || remote.settings?.name || 'Собачьи дни', schema_version: sheetApi.SCHEMA_VERSION}

@@ -2,6 +2,20 @@
 const {describe, it, beforeEach} = require('node:test');
 const assert = require('node:assert/strict');
 const {createSheetsClient, clientId, requestAccessToken, syncWithGoogle} = require('../google.js');
+
+function sheetMeta() {
+  return {
+    sheets: [
+      {properties: {sheetId: 11, title: 'days'}},
+      {properties: {sheetId: 22, title: 'questions'}},
+      {properties: {sheetId: 33, title: 'settings'}}
+    ]
+  };
+}
+
+function isSheetMetaUrl(url) {
+  return /\/spreadsheets\/[^/?]+(\?|$)/.test(String(url)) && !String(url).includes('/values');
+}
 const {createMemoryBackend, createDayStore} = require('../storage.js');
 
 function jsonResponse(body, status = 200) {
@@ -27,7 +41,7 @@ describe('google sheets client', () => {
     assert.deepEqual(calls[0].body.sheets.map(s => s.properties.title), ['days', 'questions', 'settings']);
   });
 
-  it('reads the three sheets and writes a full snapshot', async () => {
+  it('reads the three sheets and skips writes when the snapshot already matches', async () => {
     const calls = [];
     const fetchImpl = async (url, options = {}) => {
       calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
@@ -40,6 +54,7 @@ describe('google sheets client', () => {
           ]
         });
       }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
       return jsonResponse({totalUpdatedCells: 8});
     };
     const client = createSheetsClient({fetchImpl, getToken: async () => 'token'});
@@ -51,17 +66,14 @@ describe('google sheets client', () => {
     assert.ok(read);
     assert.match(read.url, /valueRenderOption=UNFORMATTED_VALUE/);
     assert.match(read.url, /dateTimeRenderOption=FORMATTED_STRING/);
-    await client.writeSpreadsheet('sheet-1', {
+    await client.patchSpreadsheet('sheet-1', remote, {
       days: remote.days,
       questions: remote.questions,
       settings: {name: 'Собачьи дни', schema_version: 1}
     });
-    const write = calls.find(c => c.url.includes('values:batchUpdate'));
-    assert.ok(write);
-    assert.equal(write.body.valueInputOption, 'RAW');
-    const daysWrite = write.body.data.find(item => item.range.startsWith('days!'));
-    assert.equal(daysWrite.values[1][0], '2026-12-24');
-    assert.equal(daysWrite.values[1][daysWrite.values[0].indexOf('updated_at')], '2026-12-24T12:00:00.000Z');
+    assert.equal(calls.some(c => c.url.includes('A:ZZ:clear')), false);
+    assert.equal(calls.some(c => c.url.includes('values:batchUpdate')), false);
+    assert.equal(calls.some(c => c.url.includes(':append')), false);
   });
 
   it('reads a remote serial date and keeps the day', async () => {
@@ -197,6 +209,7 @@ describe('google spreadsheet reuse', () => {
         });
       }
       if (String(url).includes('values:batchGet')) return jsonResponse(sheetPayload());
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
       return jsonResponse({spreadsheetId: 'created-sheet', totalUpdatedCells: 4});
     };
     const result = await syncWithGoogle({
@@ -220,6 +233,7 @@ describe('google spreadsheet reuse', () => {
         return jsonResponse({spreadsheetId: 'created-sheet', spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/created-sheet'});
       }
       if (String(url).includes('values:batchGet')) return jsonResponse(sheetPayload());
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
       return jsonResponse({totalUpdatedCells: 4});
     };
     const result = await syncWithGoogle({
@@ -276,13 +290,9 @@ describe('google empty device sync', () => {
     assert.equal(result.days.length, 1);
     assert.equal(result.days[0].date, '2026-12-24');
     assert.equal(result.days[0].text, 'тест с Mac');
-    const write = calls.find(call => call.url.includes('values:batchUpdate'));
-    assert.ok(write);
-    assert.equal(write.body.valueInputOption, 'RAW');
-    const daysWrite = write.body.data.find(item => item.range.startsWith('days!'));
-    assert.equal(daysWrite.values.length, 2);
-    assert.equal(daysWrite.values[1][0], '2026-12-24');
-    assert.equal(daysWrite.values[1][1], 'тест с Mac');
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    const daysWrite = calls.find(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('days!') && item.values?.length > 1));
+    assert.equal(daysWrite, undefined);
   });
 
   it('does not clear the days sheet when remote data rows parse to zero days', async () => {
@@ -362,9 +372,9 @@ describe('google questions sync', () => {
       settings: {name: 'Собачьи дни', schema_version: 1}
     });
     assert.equal(result.questions[0].title, 'Вопрос из таблицы');
-    const write = calls.find(call => call.url.includes('values:batchUpdate'));
-    const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
-    assert.equal(questionsWrite.values[1][1], 'Вопрос из таблицы');
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    const questionsWrite = calls.find(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('questions!')));
+    assert.equal(questionsWrite, undefined);
   });
 
   it('keeps local questions when they are dirty', async () => {
@@ -387,8 +397,11 @@ describe('google questions sync', () => {
     });
     assert.equal(result.questions[0].title, 'Локальный вопрос');
     const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    assert.ok(write);
     const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
-    assert.equal(questionsWrite.values[1][1], 'Локальный вопрос');
+    assert.equal(questionsWrite.range, 'questions!A2:E2');
+    assert.equal(questionsWrite.values[0][1], 'Локальный вопрос');
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
   });
 
   it('does not clear the sheet when remote questions are invalid', async () => {
@@ -435,5 +448,181 @@ describe('google questions sync', () => {
     const write = calls.find(call => call.url.includes('values:batchUpdate'));
     const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
     assert.equal(questionsWrite.values[1][1], 'Локальный вопрос');
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+  });
+});
+
+describe('google incremental sync', () => {
+  const local = {};
+  let store;
+  const questions = [{id: 'good', title: 'Как прошёл твой день?', yes: 'Хорошо', no: 'Плохо'}];
+
+  function payload(daysRows, questionRows) {
+    return {
+      valueRanges: [
+        {values: daysRows},
+        {values: questionRows || [['id', 'title', 'yes', 'no', 'order'], ['good', 'Как прошёл твой день?', 'Хорошо', 'Плохо', '1']]},
+        {values: [['key', 'value'], ['name', 'Собачьи дни'], ['schema_version', '1']]}
+      ]
+    };
+  }
+
+  beforeEach(async () => {
+    for (const key of Object.keys(local)) delete local[key];
+    global.localStorage = {
+      getItem: key => Object.prototype.hasOwnProperty.call(local, key) ? local[key] : null,
+      setItem: (key, value) => { local[key] = String(value); }
+    };
+    global.DOG_DAYS_CONFIG = {googleClientId: 'delta.apps.googleusercontent.com'};
+    local['dog-days:google-connected'] = JSON.stringify(true);
+    local['dog-days:google-token'] = JSON.stringify({access_token: 'token', expires_at: Date.now() + 3600000});
+    local['dog-days:spreadsheet'] = JSON.stringify({spreadsheetId: 'sheet-1', spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/sheet-1'});
+    store = createDayStore(createMemoryBackend());
+    await store.open();
+  });
+
+  it('updates only the changed day row and does not clear the sheet', async () => {
+    await store.saveDay({date: '2026-12-24', text: 'новая заметка', answers: {good: true}, cards: questions});
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['date', 'note', 'q_good', 'updated_at'],
+          ['2026-12-23', 'вчера', 'FALSE', '2026-12-23T10:00:00.000Z'],
+          ['2026-12-24', 'старая заметка', 'TRUE', '2026-12-24T08:00:00.000Z']
+        ]));
+      }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
+      return jsonResponse({totalUpdatedCells: 4});
+    };
+    const result = await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    assert.equal(result.ok, true);
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    assert.ok(write);
+    const daysWrites = write.body.data.filter(item => String(item.range).startsWith('days!'));
+    assert.equal(daysWrites.length, 1);
+    assert.equal(daysWrites[0].range, 'days!A3:D3');
+    assert.equal(daysWrites[0].values[0][1], 'новая заметка');
+  });
+
+  it('appends a new day without rewriting existing rows', async () => {
+    await store.saveDay({date: '2026-12-25', text: 'новый день', answers: {good: true}, cards: questions});
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['date', 'note', 'q_good', 'updated_at'],
+          ['2026-12-24', 'вчера', 'TRUE', '2026-12-24T12:00:00.000Z']
+        ]));
+      }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
+      return jsonResponse({updates: {updatedRows: 1}});
+    };
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    const append = calls.find(call => call.url.includes('/values/days!') && call.url.includes(':append'));
+    assert.ok(append);
+    assert.equal(append.body.values[0][0], '2026-12-25');
+    assert.equal(append.body.values[0][1], 'новый день');
+    const rewrite = calls.find(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('days!A1')));
+    assert.equal(rewrite, undefined);
+  });
+
+  it('deletes one day row without clearing the sheet', async () => {
+    await store.saveDay({date: '2026-12-23', text: 'вчера', answers: {good: false}, cards: questions});
+    await store.saveDay({date: '2026-12-24', text: 'сегодня', answers: {good: true}, cards: questions});
+    await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
+    await store.deleteDay('2026-12-24');
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['date', 'note', 'q_good', 'updated_at'],
+          ['2026-12-23', 'вчера', 'FALSE', '2026-12-23T10:00:00.000Z'],
+          ['2026-12-24', 'сегодня', 'TRUE', '2026-12-24T12:00:00.000Z']
+        ]));
+      }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
+      return jsonResponse({replies: []});
+    };
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    const del = calls.find(call => call.url.endsWith('/spreadsheets/sheet-1:batchUpdate'));
+    assert.ok(del);
+    assert.equal(del.body.requests[0].deleteDimension.range.sheetId, 11);
+    assert.equal(del.body.requests[0].deleteDimension.range.startIndex, 2);
+    assert.equal(del.body.requests[0].deleteDimension.range.endIndex, 3);
+  });
+
+  it('writes headers and starter rows into an empty new spreadsheet', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse({valueRanges: [{}, {}, {}]});
+      }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
+      return jsonResponse({totalUpdatedCells: 8});
+    };
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    assert.ok(write);
+    assert.equal(write.body.data.find(item => item.range.startsWith('days!')).values[0][0], 'date');
+    assert.equal(write.body.data.find(item => item.range.startsWith('questions!')).values[1][0], 'good');
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+  });
+
+  it('writes a generated question id back to the same questions row', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload(
+          [['date', 'note', 'q_good', 'updated_at']],
+          [['id', 'title', 'yes', 'no', 'order'], ['', 'Гуляли?', 'Да', 'Нет', '1']]
+        ));
+      }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
+      return jsonResponse({totalUpdatedCells: 4});
+    };
+    const result = await syncWithGoogle({
+      store,
+      questions,
+      questionsDirty: false,
+      settings: {name: 'Собачьи дни', schema_version: 1}
+    });
+    assert.equal(result.questions[0].title, 'Гуляли?');
+    assert.ok(result.questions[0].id);
+    const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
+    assert.equal(questionsWrite.range, 'questions!A2:E2');
+    assert.equal(questionsWrite.values[0][0], result.questions[0].id);
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+  });
+
+  it('does not patch the sheet when remote dates cannot be parsed', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['date', 'note', 'q_good', 'updated_at'],
+          ['not-a-date', 'строка есть', 'TRUE', '2026-12-24T12:00:00.000Z']
+        ]));
+      }
+      return jsonResponse({totalUpdatedCells: 8});
+    };
+    await assert.rejects(
+      syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}}),
+      {message: 'Не удалось прочитать даты из таблицы.'}
+    );
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    assert.equal(calls.some(call => call.url.includes('values:batchUpdate')), false);
+    assert.equal(calls.some(call => call.url.includes(':append')), false);
+    assert.equal(calls.some(call => call.url.endsWith(':batchUpdate')), false);
   });
 });

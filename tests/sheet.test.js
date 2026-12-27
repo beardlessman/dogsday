@@ -140,6 +140,143 @@ describe('merge', () => {
   });
 });
 
+describe('sheet row diff', () => {
+  const remoteDays = [
+    ['date', 'note', 'q_good', 'updated_at'],
+    ['2026-12-23', 'вчера', 'FALSE', '2026-12-23T10:00:00.000Z'],
+    ['2026-12-24', 'из таблицы', 'TRUE', '2026-12-24T12:00:00.000Z']
+  ];
+  const mergedSame = [
+    {date: '2026-12-23', text: 'вчера', answers: {good: false}, updatedAt: '2026-12-23T10:00:00.000Z'},
+    {date: '2026-12-24', text: 'из таблицы', answers: {good: true}, updatedAt: '2026-12-24T12:00:00.000Z'}
+  ];
+
+  it('returns an empty days delta when merged rows already match the sheet', () => {
+    const delta = sheet.diffDays(remoteDays, mergedSame, [{id: 'good'}]);
+    assert.equal(delta.empty, false);
+    assert.deepEqual(delta.updates, []);
+    assert.deepEqual(delta.appends, []);
+    assert.deepEqual(delta.deletes, []);
+    assert.deepEqual(delta.addedColumns, []);
+  });
+
+  it('treats serial dates and boolean flags as unchanged', () => {
+    const delta = sheet.diffDays(
+      [['date', 'note', 'q_good', 'updated_at'], [46380, 'из таблицы', true, '2026-12-24T12:00:00.000Z']],
+      [{date: '2026-12-24', text: 'из таблицы', answers: {good: true}, updatedAt: '2026-12-24T12:00:00.000Z'}],
+      [{id: 'good'}]
+    );
+    assert.deepEqual(delta.updates, []);
+    assert.deepEqual(delta.appends, []);
+    assert.deepEqual(delta.deletes, []);
+  });
+
+  it('updates only the changed day row', () => {
+    const delta = sheet.diffDays(
+      remoteDays,
+      [
+        mergedSame[0],
+        {date: '2026-12-24', text: 'правка заметки', answers: {good: true}, updatedAt: '2026-12-24T13:00:00.000Z'}
+      ],
+      [{id: 'good'}]
+    );
+    assert.equal(delta.updates.length, 1);
+    assert.equal(delta.updates[0].row, 3);
+    assert.equal(delta.updates[0].values[1], 'правка заметки');
+    assert.deepEqual(delta.appends, []);
+    assert.deepEqual(delta.deletes, []);
+  });
+
+  it('appends a new day and deletes a removed day row', () => {
+    const appended = sheet.diffDays(
+      remoteDays,
+      [...mergedSame, {date: '2026-12-25', text: 'новый', answers: {good: true}, updatedAt: '2026-12-25T09:00:00.000Z'}],
+      [{id: 'good'}]
+    );
+    assert.equal(appended.appends.length, 1);
+    assert.equal(appended.appends[0][0], '2026-12-25');
+    assert.deepEqual(appended.updates, []);
+
+    const removed = sheet.diffDays(remoteDays, [mergedSame[1]], [{id: 'good'}]);
+    assert.deepEqual(removed.deletes, [2]);
+    assert.deepEqual(removed.updates, []);
+    assert.deepEqual(removed.appends, []);
+  });
+
+  it('keeps the last duplicate date row and deletes the earlier one', () => {
+    const delta = sheet.diffDays(
+      [
+        ['date', 'note', 'q_good', 'updated_at'],
+        ['2026-12-24', 'первая', 'TRUE', '2026-12-24T10:00:00.000Z'],
+        ['2026-12-24', 'вторая', 'FALSE', '2026-12-24T12:00:00.000Z']
+      ],
+      [{date: '2026-12-24', text: 'вторая', answers: {good: false}, updatedAt: '2026-12-24T12:00:00.000Z'}],
+      [{id: 'good'}]
+    );
+    assert.deepEqual(delta.deletes, [2]);
+    assert.deepEqual(delta.updates, []);
+  });
+
+  it('adds a missing question column without rewriting notes', () => {
+    const delta = sheet.diffDays(
+      remoteDays,
+      [
+        {...mergedSame[0], answers: {...mergedSame[0].answers}},
+        {...mergedSame[1], answers: {...mergedSame[1].answers, useful: true}}
+      ],
+      [{id: 'good'}, {id: 'useful'}]
+    );
+    assert.deepEqual(delta.addedColumns, ['q_useful']);
+    assert.equal(delta.columnWrites.length, 1);
+    assert.equal(delta.columnWrites[0].column, 'q_useful');
+    assert.deepEqual(delta.columnWrites[0].cells, [
+      {row: 2, value: ''},
+      {row: 3, value: 'TRUE'}
+    ]);
+    assert.deepEqual(delta.updates, []);
+  });
+
+  it('writes a generated question id back to the same row', () => {
+    const delta = sheet.diffQuestions(
+      [['id', 'title', 'yes', 'no', 'order'], ['', 'Гуляли?', 'Да', 'Нет', '1']],
+      [{id: 'q-generated', title: 'Гуляли?', yes: 'Да', no: 'Нет'}]
+    );
+    assert.equal(delta.updates.length, 1);
+    assert.equal(delta.updates[0].row, 2);
+    assert.equal(delta.updates[0].values[0], 'q-generated');
+    assert.deepEqual(delta.appends, []);
+    assert.deepEqual(delta.deletes, []);
+  });
+
+  it('updates only changed question rows', () => {
+    const delta = sheet.diffQuestions(
+      [
+        ['id', 'title', 'yes', 'no', 'order'],
+        ['good', 'Как прошёл твой день?', 'Хорошо', 'Плохо', '1'],
+        ['useful', 'Было что-то полезное?', 'Да, было', 'Не было', '2']
+      ],
+      [
+        {id: 'good', title: 'Как прошёл твой день?', yes: 'Хорошо', no: 'Плохо'},
+        {id: 'useful', title: 'Гуляли?', yes: 'Да', no: 'Нет'}
+      ]
+    );
+    assert.equal(delta.updates.length, 1);
+    assert.equal(delta.updates[0].row, 3);
+    assert.equal(delta.updates[0].values[1], 'Гуляли?');
+    assert.deepEqual(delta.appends, []);
+    assert.deepEqual(delta.deletes, []);
+  });
+
+  it('returns an empty settings delta when values already match', () => {
+    const delta = sheet.diffSettings(
+      [['key', 'value'], ['name', 'Собачьи дни'], ['schema_version', '1']],
+      {name: 'Собачьи дни', schema_version: 1}
+    );
+    assert.equal(delta.empty, false);
+    assert.deepEqual(delta.updates, []);
+  });
+});
+
 describe('csv and migration', () => {
   it('exports days as CSV that other apps can open', () => {
     const csv = sheet.daysToCsv([

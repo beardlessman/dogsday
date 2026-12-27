@@ -287,6 +287,167 @@
     return merged.sort((a, b) => b.date.localeCompare(a.date));
   }
 
+  function headerIndex(header, name) {
+    return (header || []).indexOf(name);
+  }
+
+  function sheetHeader(rows) {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    return rows[0].map(v => String(v ?? '').trim());
+  }
+
+  function isBlankRow(row) {
+    return !Array.isArray(row) || row.every(cell => String(cell ?? '').trim() === '');
+  }
+
+  function normalizedFlag(value) {
+    const parsed = parseBool(value);
+    if (parsed === true) return 'TRUE';
+    if (parsed === false) return 'FALSE';
+    return '';
+  }
+
+  function dayValuesForHeader(entry, header) {
+    return (header || []).map(name => {
+      if (name === 'date') return entry?.date || '';
+      if (name === 'note') return entry?.text || '';
+      if (name === 'updated_at') return entry?.updatedAt || '';
+      const id = questionIdFromColumn(name);
+      if (id) return boolCell(answerOf(entry, id));
+      return '';
+    });
+  }
+
+  function dayRowMatches(row, entry, header) {
+    const dateIdx = headerIndex(header, 'date');
+    const noteIdx = headerIndex(header, 'note');
+    const updatedIdx = headerIndex(header, 'updated_at');
+    if (parseSheetDate(row?.[dateIdx]) !== (entry?.date || '')) return false;
+    if (String(row?.[noteIdx] ?? '') !== String(entry?.text || '')) return false;
+    if (parseSheetStamp(row?.[updatedIdx]) !== String(entry?.updatedAt || '')) return false;
+    for (let i = 0; i < header.length; i++) {
+      const id = questionIdFromColumn(header[i]);
+      if (!id) continue;
+      if (normalizedFlag(row?.[i]) !== boolCell(answerOf(entry, id))) return false;
+    }
+    return true;
+  }
+
+  function diffDays(remoteRows, mergedDays, questions) {
+    const header = sheetHeader(remoteRows);
+    const empty = !header.length;
+    const existingIds = header.map(questionIdFromColumn).filter(Boolean);
+    const neededIds = collectQuestionIds(mergedDays, questions);
+    const addedColumns = neededIds.filter(id => !existingIds.includes(id)).map(flagColumn);
+    const nextHeader = header.concat(addedColumns);
+    const indexed = [];
+    const lastByDate = new Map();
+    (remoteRows || []).slice(1).forEach((row, i) => {
+      if (isBlankRow(row)) return;
+      const date = parseSheetDate(row?.[headerIndex(header, 'date')]);
+      if (!date) return;
+      const item = {row: i + 2, date, values: row};
+      indexed.push(item);
+      lastByDate.set(date, item);
+    });
+    const deletes = [];
+    for (const item of indexed) {
+      if (lastByDate.get(item.date) !== item) deletes.push(item.row);
+    }
+    const mergedByDate = new Map((mergedDays || []).map(entry => [entry.date, entry]));
+    const updates = [];
+    const appends = [];
+    for (const [date, item] of lastByDate) {
+      const entry = mergedByDate.get(date);
+      if (!entry) {
+        deletes.push(item.row);
+        continue;
+      }
+      if (!dayRowMatches(item.values, entry, header)) {
+        updates.push({row: item.row, date, values: dayValuesForHeader(entry, nextHeader)});
+      }
+    }
+    for (const entry of mergedDays || []) {
+      if (!lastByDate.has(entry.date)) appends.push(dayValuesForHeader(entry, nextHeader.length ? nextHeader : ['date', 'note', ...neededIds.map(flagColumn), 'updated_at']));
+    }
+    const columnWrites = addedColumns.map(column => {
+      const id = questionIdFromColumn(column);
+      return {
+        column,
+        cells: [...lastByDate.values()]
+          .filter(item => mergedByDate.has(item.date) && !deletes.includes(item.row))
+          .map(item => ({row: item.row, value: boolCell(answerOf(mergedByDate.get(item.date), id))}))
+      };
+    });
+    deletes.sort((a, b) => a - b);
+    return {empty, header: nextHeader, addedColumns, columnWrites, updates, appends, deletes};
+  }
+
+  function questionRowValues(question, order) {
+    return [question.id, question.title || '', question.yes || '', question.no || '', String(order)];
+  }
+
+  function diffQuestions(remoteRows, mergedQuestions) {
+    const header = sheetHeader(remoteRows);
+    const empty = !header.length || !(remoteRows || []).slice(1).some(row => !isBlankRow(row));
+    const idIdx = Math.max(0, headerIndex(header, 'id'));
+    const titleIdx = headerIndex(header, 'title');
+    const yesIdx = headerIndex(header, 'yes');
+    const noIdx = headerIndex(header, 'no');
+    const orderIdx = headerIndex(header, 'order');
+    const remoteItems = [];
+    (remoteRows || []).slice(1).forEach((row, i) => {
+      if (isBlankRow(row)) return;
+      remoteItems.push({
+        row: i + 2,
+        id: String(row?.[idIdx] ?? '').trim(),
+        title: String(row?.[titleIdx] ?? '').trim(),
+        yes: String(row?.[yesIdx] ?? '').trim(),
+        no: String(row?.[noIdx] ?? '').trim(),
+        order: String(row?.[orderIdx] ?? '').trim()
+      });
+    });
+    const usedRows = new Set();
+    const updates = [];
+    const appends = [];
+    (mergedQuestions || []).forEach((question, i) => {
+      const order = i + 1;
+      const values = questionRowValues(question, order);
+      let match = remoteItems.find(item => item.id && item.id === question.id && !usedRows.has(item.row));
+      if (!match) match = remoteItems.find(item => !item.id && item.title === question.title && item.yes === question.yes && item.no === question.no && !usedRows.has(item.row));
+      if (!match) {
+        appends.push(values);
+        return;
+      }
+      usedRows.add(match.row);
+      if (match.id !== question.id || match.title !== (question.title || '') || match.yes !== (question.yes || '') || match.no !== (question.no || '') || match.order !== String(order)) {
+        updates.push({row: match.row, values});
+      }
+    });
+    const deletes = remoteItems.filter(item => !usedRows.has(item.row)).map(item => item.row);
+    return {empty, updates, appends, deletes};
+  }
+
+  function diffSettings(remoteRows, settings) {
+    const header = sheetHeader(remoteRows);
+    const empty = !header.length;
+    const current = rowsToSettings(remoteRows);
+    const next = {
+      name: settings?.name || '',
+      schema_version: String(settings?.schema_version ?? SCHEMA_VERSION)
+    };
+    const updates = [];
+    if (!empty) {
+      (remoteRows || []).slice(1).forEach((row, i) => {
+        const key = String(row?.[0] ?? '').trim();
+        if (key === 'name' && String(row?.[1] ?? '') !== next.name) updates.push({row: i + 2, values: ['name', next.name]});
+        if (key === 'schema_version' && String(row?.[1] ?? '') !== next.schema_version) updates.push({row: i + 2, values: ['schema_version', next.schema_version]});
+      });
+      if (!Object.prototype.hasOwnProperty.call(current, 'name')) updates.push({row: (remoteRows || []).length + 1, values: ['name', next.name], append: true});
+    }
+    return {empty, updates, values: settingsToRows(settings)};
+  }
+
   function migrateEntry(raw) {
     const answers = {...(raw?.answers || {})};
     if (typeof raw?.good === 'boolean' && typeof answers.good !== 'boolean') answers.good = raw.good;
@@ -320,6 +481,9 @@
     rowsToSettings,
     daysToCsv,
     mergeDays,
+    diffDays,
+    diffQuestions,
+    diffSettings,
     migrateEntry
   };
 });

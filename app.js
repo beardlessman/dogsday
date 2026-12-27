@@ -234,7 +234,8 @@ function openSettings(){
  const openSheet=status.spreadsheetUrl?put(button('',()=>window.open(status.spreadsheetUrl,'_blank','noopener'),'btn wide settings-export'),icon('book'),el('span','','Открыть таблицу')):null;
  const disconnectBtn=status.connected?button('Отключить Google',async()=>{await disconnectGoogle();syncState='local';closeOverlay();openSettings();notify('Google отключён. Локальные записи остались на устройстве.')},'btn wide'):null;
  const exportBtn=put(button('',openExportFormat,'btn wide settings-export'),icon('download'),el('span','','Экспорт дневника'));
- put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),dataNote,connectBtn,openSheet,disconnectBtn,exportBtn)
+ const importBtn=put(button('',pickImportFile,'btn wide settings-export'),icon('download'),el('span','','Импорт дневника'));
+ put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),dataNote,connectBtn,openSheet,disconnectBtn,exportBtn,importBtn)
 }
 function openExportFormat(){
  overlayBack=openSettings;
@@ -289,6 +290,81 @@ function exportJson(){
   downloadFile('dnevnik-'+today()+'.json',daysToJson(entries,config()),'application/json;charset=utf-8');
   finishExport()
  }catch(e){finishExport('Не удалось экспортировать JSON.')}
+}
+function importOpts(extra){
+ return {today:today(),timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,questions:config(),...extra}
+}
+function cancelImport(){
+ overlayBack=null;
+ clearTimeout(fortuneTimer);
+ id('overlays').replaceChildren();
+ openSettings();
+ notify('Импорт отменён.')
+}
+function pickImportFile(){
+ let input=id('import-file');
+ if(!input){
+  input=el('input');
+  input.id='import-file';
+  input.type='file';
+  input.accept='.csv,.json,.md,.txt,.html,.htm,.xml,.zip,.daylio';
+  input.hidden=true;
+  input.onchange=async()=>{
+   const file=input.files&&input.files[0];
+   input.value='';
+   if(!file)return;
+   try{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const text=/\.(zip|daylio)$/i.test(file.name)?'':new TextDecoder('utf-8').decode(bytes);
+    const result=await parseDiaryImportAsync(importOpts({name:file.name,bytes,text}));
+    handleImportResult(result,{name:file.name,bytes,text});
+   }catch(e){notify('Не удалось прочитать файл.')}
+  };
+  document.body.append(input)
+ }
+ input.click()
+}
+function handleImportResult(result,file){
+ if(result.needsMapping){openImportMapping(result,file);return}
+ if(!result.ok){notify(result.error||'В файле не нашлось записей с датой и текстом.');return}
+ openImportPreview(result,file)
+}
+function openImportMapping(result,file){
+ overlayBack=cancelImport;
+ const {sheet}=makeSheet('Разметка импорта','import-sheet');
+ const dateField=el('select','settings-input'),textField=el('select','settings-input');
+ dateField.setAttribute('aria-label','Поле даты');
+ textField.setAttribute('aria-label','Поле текста записи');
+ for(const name of result.fields||[]){dateField.append(new Option(name,name));textField.append(new Option(name,name))}
+ const sample=el('pre','sheet-muted');
+ sample.textContent=(result.sampleRows||[]).map(row=>row.join(' | ')).join('\n');
+ put(sheet,el('h2','sheet-title','Разметка импорта'),el('p','sheet-muted','Укажите, где дата и где текст.'),put(el('label','settings-label'),el('span','','Дата'),dateField),put(el('label','settings-label'),el('span','','Текст записи'),textField),sample,button('Показать предпросмотр',async()=>{
+  const mapped=await parseDiaryImportAsync(importOpts({...file,mapping:{dateField:dateField.value,textField:textField.value}}));
+  handleImportResult(mapped,file)
+ },'btn primary wide'));
+}
+function openImportPreview(result,file){
+ overlayBack=cancelImport;
+ const {sheet}=makeSheet('Импорт дневника','import-sheet');
+ put(sheet,el('h2','sheet-title','Импорт дневника'),el('p','','Найдено дней: '+result.days.length));
+ for(const day of result.days.slice(0,5)){
+  const snippet=String(day.text||'').replace(/\s+/g,' ').slice(0,80);
+  sheet.append(el('p','sheet-muted',dmy(day.date)+(snippet?': '+snippet:'')))
+ }
+ put(sheet,button('Импортировать',()=>confirmImport(result),'btn primary wide'))
+}
+async function confirmImport(result){
+ try{
+  const merged=mergeImportedDays(entries,result.days);
+  for(const day of merged.days)await dayStore.saveDay(day);
+  await load();
+  updateAchievements();
+  overlayBack=null;
+  closeOverlay();
+  openSettings();
+  notify('Добавлено: '+merged.added+'. Дописано: '+merged.appended+'.');
+  queueSync()
+ }catch(e){notify('Не удалось импортировать дневник.')}
 }
 
 document.querySelectorAll('nav button').forEach((b,i)=>{b.querySelector('.nav-icon').append(icon(['sun','path','book','chart'][i]));b.onclick=()=>switchTab(b.dataset.tab)});

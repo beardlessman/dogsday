@@ -19,7 +19,7 @@ describe('google branch app wiring', () => {
   });
 
   it('loads Google sync scripts before app.js', () => {
-    for (const file of ['config.js', 'sheet.js', 'storage.js', 'google.js', 'route.js', 'app.js']) {
+    for (const file of ['config.js', 'sheet.js', 'import.js', 'storage.js', 'google.js', 'route.js', 'app.js']) {
       assert.match(html, new RegExp('<script src="' + file + '"></script>'));
       assert.equal(fs.existsSync(path.join(root, file)), true, file);
     }
@@ -43,6 +43,17 @@ describe('google branch app wiring', () => {
     assert.match(readme, /JSON/);
     assert.equal(readme.includes('Текст, CSV или JSON'), false);
     assert.equal(readme.includes('кнопки «Экспорт CSV»'), false);
+  });
+
+  it('offers diary import from settings and documents accepted formats', () => {
+    assert.match(app, /Импорт дневника/);
+    assert.match(app, /parseDiaryImport/);
+    assert.match(app, /mergeImportedDays/);
+    assert.match(html, /<script src="import.js"><\/script>/);
+    assert.match(readme, /Импорт дневника/);
+    assert.match(readme, /\.daylio/);
+    const exportSpec = fs.readFileSync(path.join(root, 'docs/superpowers/specs/2026-12-27-diary-export-formats-design.md'), 'utf8');
+    assert.equal(exportSpec.includes('Импорта файлов обратно в приложение нет'), false);
   });
 
   it('uses the baked-in Google Client ID from config.js', () => {

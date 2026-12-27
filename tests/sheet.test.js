@@ -345,6 +345,26 @@ describe('days sheet order', () => {
   });
 });
 
+describe('days insert row', () => {
+  const newestFirst = [
+    ['date', 'note', 'q_good', 'updated_at', 'mood'],
+    ['2026-12-25', 'сегодня', 'TRUE', '2026-12-25T09:00:00.000Z', 'новый'],
+    ['2026-12-23', 'позавчера', 'FALSE', '2026-12-23T10:00:00.000Z', 'старый']
+  ];
+
+  it('inserts the newest date directly under the header', () => {
+    assert.equal(sheet.dayInsertRow(newestFirst, '2026-12-26'), 2);
+  });
+
+  it('inserts a past date between neighboring days', () => {
+    assert.equal(sheet.dayInsertRow(newestFirst, '2026-12-24'), 3);
+  });
+
+  it('inserts the oldest date after the last day', () => {
+    assert.equal(sheet.dayInsertRow(newestFirst, '2026-12-22'), 4);
+  });
+});
+
 describe('csv and migration', () => {
   it('exports days as CSV that other apps can open', () => {
     const csv = sheet.daysToCsv([

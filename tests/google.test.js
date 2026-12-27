@@ -534,6 +534,20 @@ describe('google incremental sync', () => {
         if (match) state.rows = state.rows.slice(0, Number(match[1]) - 1);
         return jsonResponse({});
       }
+      if (String(url).endsWith(':batchUpdate') && !String(url).includes('/values')) {
+        const body = options.body ? JSON.parse(options.body) : {requests: []};
+        for (const request of body.requests || []) {
+          if (request.insertDimension?.range?.dimension === 'ROWS') {
+            const start = request.insertDimension.range.startIndex;
+            state.rows.splice(start, 0, []);
+          }
+          if (request.deleteDimension?.range?.dimension === 'ROWS') {
+            const start = request.deleteDimension.range.startIndex;
+            state.rows.splice(start, 1);
+          }
+        }
+        return jsonResponse({replies: []});
+      }
       if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
       return jsonResponse({replies: []});
     };
@@ -595,10 +609,10 @@ describe('google incremental sync', () => {
     };
     await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
     assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
-    const append = calls.find(call => call.url.includes('/values/days!') && call.url.includes(':append'));
-    assert.ok(append);
-    assert.equal(append.body.values[0][0], '2026-12-25');
-    assert.equal(append.body.values[0][1], 'новый день');
+    const insert = calls.find(call => call.body?.requests?.some(item => item.insertDimension));
+    assert.ok(insert);
+    assert.equal(insert.body.requests[0].insertDimension.range.startIndex, 1);
+    assert.equal(calls.some(call => call.url.includes('/values/days!') && call.url.includes(':append')), false);
     const rewrite = calls.find(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('days!A1')));
     assert.equal(rewrite, undefined);
   });
@@ -718,7 +732,7 @@ describe('google incremental sync', () => {
     assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-24', '2026-12-23']);
   });
 
-  it('puts a newly synced day directly under the header', async () => {
+  it('inserts a newest day under the header without rewriting every days row', async () => {
     await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
     await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
     await store.saveDay({date: '2026-12-25', text: 'новый день', answers: {good: true}, cards: questions});
@@ -730,14 +744,17 @@ describe('google incremental sync', () => {
     ]);
     installDaysFetch(state, calls);
     await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
-    const append = calls.find(call => call.url.includes('/values/days!') && call.url.includes(':append'));
-    assert.ok(append);
-    assert.equal(append.body.values[0][0], '2026-12-25');
+    const insert = calls.find(call => call.body?.requests?.some(item => item.insertDimension));
+    assert.ok(insert);
+    assert.equal(insert.body.requests[0].insertDimension.range.startIndex, 1);
+    assert.equal(calls.some(call => call.url.includes('/values/days!') && call.url.includes(':append')), false);
+    const rewrite = calls.find(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('days!A2:') && (item.values || []).length > 1));
+    assert.equal(rewrite, undefined);
     assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-25', '2026-12-24']);
     assert.equal(state.rows[1][1], 'новый день');
   });
 
-  it('places a filled-in past day between neighboring dates', async () => {
+  it('inserts a past day between neighboring dates without rewriting every days row', async () => {
     await store.saveDay({date: '2026-12-23', text: 'позавчера', answers: {good: false}, cards: questions});
     await store.saveDay({date: '2026-12-25', text: 'сегодня', answers: {good: true}, cards: questions});
     await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
@@ -745,13 +762,23 @@ describe('google incremental sync', () => {
     const days = await store.loadDays();
     const calls = [];
     const state = daysState([
-      ['date', 'note', 'q_good', 'updated_at'],
-      ['2026-12-25', 'сегодня', 'TRUE', days.find(e => e.date === '2026-12-25').updatedAt],
-      ['2026-12-23', 'позавчера', 'FALSE', days.find(e => e.date === '2026-12-23').updatedAt]
+      ['date', 'note', 'q_good', 'updated_at', 'mood'],
+      ['2026-12-25', 'сегодня', 'TRUE', days.find(e => e.date === '2026-12-25').updatedAt, 'новый'],
+      ['2026-12-23', 'позавчера', 'FALSE', days.find(e => e.date === '2026-12-23').updatedAt, 'старый']
     ]);
     installDaysFetch(state, calls);
     await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
-    assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-25', '2026-12-24', '2026-12-23']);
+    const insert = calls.find(call => call.body?.requests?.some(item => item.insertDimension));
+    assert.ok(insert);
+    assert.equal(insert.body.requests[0].insertDimension.range.startIndex, 2);
+    const rewrite = calls.find(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('days!A2:') && (item.values || []).length > 1));
+    assert.equal(rewrite, undefined);
+    assert.deepEqual(state.rows.map(row => [row[0], row[4]]), [
+      ['date', 'mood'],
+      ['2026-12-25', 'новый'],
+      ['2026-12-24', undefined],
+      ['2026-12-23', 'старый']
+    ]);
   });
 
   it('keeps an extra column with its date after reorder', async () => {

@@ -164,7 +164,6 @@
         if (daysDelta.empty) {
           data.push({range: 'days!A1', majorDimension: 'ROWS', values: sheetApi.daysToRows(snapshot.days || [], snapshot.questions || [])});
         } else {
-          const header = sheetApi.daysToRows([], snapshot.questions || [])[0];
           const currentHeader = (remote.daysValues?.[0] || []).map(v => String(v ?? '').trim());
           daysDelta.addedColumns.forEach((column, i) => {
             const col = columnLetter(currentHeader.length + i);
@@ -179,7 +178,6 @@
           for (const update of daysDelta.updates) {
             data.push(...dayRowUpdates(update.row, update.values, daysDelta.header));
           }
-          if (daysDelta.appends.length) appends.push({range: 'days!A1', values: daysDelta.appends.map(values => alignedDayValues(values, daysDelta.header.length ? daysDelta.header : header))});
           deletes.push(...daysDelta.deletes.map(row => ({sheet: 'days', row})));
         }
 
@@ -235,30 +233,79 @@
           });
         }
         if (!daysDelta.empty) {
-          const latestDays = await this.readDaysValues(spreadsheetId);
-          if (sheetApi.daysSheetNeedsReorder(latestDays)) {
-            const ordered = sheetApi.orderedDaysSheetRows(latestDays);
-            const width = Math.max(1, ...(ordered.map(row => row.length)));
-            const lastCol = columnLetter(width - 1);
-            if (ordered.length > 1) {
+          let currentDays = remote.daysValues || [];
+          if (daysDelta.deletes.length) currentDays = await this.readDaysValues(spreadsheetId);
+          const orderedNow = !sheetApi.daysSheetNeedsReorder(currentDays);
+          if (orderedNow && daysDelta.appends.length) {
+            const meta = await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '?fields=sheets.properties');
+            const daysSheetId = (meta.sheets || []).find(item => item.properties?.title === 'days')?.properties?.sheetId;
+            const pending = daysDelta.appends
+              .map(values => ({date: String(values[0] || ''), values}))
+              .sort((a, b) => a.date.localeCompare(b.date));
+            for (const item of pending) {
+              const row = sheetApi.dayInsertRow(currentDays, item.date);
+              await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + ':batchUpdate', {
+                method: 'POST',
+                body: JSON.stringify({
+                  requests: [{
+                    insertDimension: {
+                      range: {
+                        sheetId: daysSheetId,
+                        dimension: 'ROWS',
+                        startIndex: row - 1,
+                        endIndex: row
+                      },
+                      inheritFromBefore: false
+                    }
+                  }]
+                })
+              });
               await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchUpdate', {
                 method: 'POST',
                 body: JSON.stringify({
                   valueInputOption: 'RAW',
-                  data: [{
-                    range: 'days!A2:' + lastCol + ordered.length,
-                    majorDimension: 'ROWS',
-                    values: ordered.slice(1)
-                  }]
+                  data: dayRowUpdates(row, item.values, daysDelta.header)
+                })
+              });
+              currentDays = currentDays.slice();
+              currentDays.splice(row - 1, 0, item.values);
+            }
+          } else if (!orderedNow) {
+            if (daysDelta.appends.length) {
+              const header = daysDelta.header.length ? daysDelta.header : sheetApi.daysToRows([], snapshot.questions || [])[0];
+              await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/days!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS', {
+                method: 'POST',
+                body: JSON.stringify({
+                  majorDimension: 'ROWS',
+                  values: daysDelta.appends.map(values => alignedDayValues(values, header))
                 })
               });
             }
-            if ((latestDays || []).length > ordered.length) {
-              const clearRange = 'days!A' + (ordered.length + 1) + ':' + lastCol + latestDays.length;
-              await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/' + clearRange + ':clear', {
-                method: 'POST',
-                body: JSON.stringify({})
-              });
+            const latestDays = await this.readDaysValues(spreadsheetId);
+            if (sheetApi.daysSheetNeedsReorder(latestDays)) {
+              const ordered = sheetApi.orderedDaysSheetRows(latestDays);
+              const width = Math.max(1, ...(ordered.map(row => row.length)));
+              const lastCol = columnLetter(width - 1);
+              if (ordered.length > 1) {
+                await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchUpdate', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    valueInputOption: 'RAW',
+                    data: [{
+                      range: 'days!A2:' + lastCol + ordered.length,
+                      majorDimension: 'ROWS',
+                      values: ordered.slice(1)
+                    }]
+                  })
+                });
+              }
+              if ((latestDays || []).length > ordered.length) {
+                const clearRange = 'days!A' + (ordered.length + 1) + ':' + lastCol + latestDays.length;
+                await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/' + clearRange + ':clear', {
+                  method: 'POST',
+                  body: JSON.stringify({})
+                });
+              }
             }
           }
         }

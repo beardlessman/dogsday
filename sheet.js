@@ -450,6 +450,19 @@
     return current.some((row, i) => padRow(row, width).join('\0') !== ordered[i].join('\0'));
   }
 
+  function dayInsertRow(rows, date) {
+    const header = sheetHeader(rows);
+    const dateIdx = headerIndex(header, 'date');
+    const target = String(date || '');
+    const data = (rows || []).slice(1);
+    for (let i = 0; i < data.length; i++) {
+      if (isBlankRow(data[i])) continue;
+      const rowDate = parseSheetDate(data[i]?.[dateIdx]);
+      if (rowDate && rowDate < target) return i + 2;
+    }
+    return (rows || []).length + 1;
+  }
+
   function questionRowValues(question, order) {
     return [question.id, question.title || '', question.yes || '', question.no || '', String(order)];
   }
@@ -552,6 +565,7 @@
     diffDays,
     daysSheetNeedsReorder,
     orderedDaysSheetRows,
+    dayInsertRow,
     diffQuestions,
     diffSettings,
     migrateEntry

@@ -180,6 +180,55 @@
     }).filter(Boolean).sort((a, b) => a.order - b.order).map(({order, ...q}) => q);
   }
 
+  function questionFromSheet(id, title, yes, no) {
+    return {
+      id,
+      title,
+      yes,
+      no,
+      shortYes: yes,
+      shortNo: no,
+      waiting: title || 'Вопрос',
+      color: id === 'useful' ? '#2a342c' : '#3d271b'
+    };
+  }
+
+  function newQuestionId() {
+    return 'q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function parseQuestionsSheet(rows) {
+    const fail = () => {
+      throw new Error('Не удалось прочитать вопросы из таблицы.');
+    };
+    if (!Array.isArray(rows) || !rows.length) return {empty: true, questions: []};
+    const header = rows[0].map(v => String(v ?? '').trim());
+    const idx = name => header.indexOf(name);
+    const dataRows = rows.slice(1).filter(row => Array.isArray(row) && row.some(cell => String(cell ?? '').trim() !== ''));
+    if (!dataRows.length) return {empty: true, questions: []};
+    if (idx('title') < 0 || idx('yes') < 0 || idx('no') < 0) fail();
+    const questions = [];
+    const seen = new Set();
+    dataRows.forEach((row, i) => {
+      let id = idx('id') >= 0 ? String(row?.[idx('id')] ?? '').trim() : '';
+      const title = String(row?.[idx('title')] ?? '').trim();
+      const yes = String(row?.[idx('yes')] ?? '').trim();
+      const no = String(row?.[idx('no')] ?? '').trim();
+      if (!title || !yes || !no) fail();
+      if (!id) id = newQuestionId();
+      if (seen.has(id)) fail();
+      seen.add(id);
+      const rawOrder = idx('order') >= 0 ? Number(row?.[idx('order')]) : NaN;
+      const order = Number.isFinite(rawOrder) ? rawOrder : i + 1;
+      questions.push({...questionFromSheet(id, title, yes, no), order});
+    });
+    if (!questions.length || questions.length > 10) fail();
+    return {
+      empty: false,
+      questions: questions.sort((a, b) => a.order - b.order).map(({order, ...q}) => q)
+    };
+  }
+
   function settingsToRows(settings) {
     return [
       ['key', 'value'],
@@ -266,6 +315,7 @@
     rowsToDays,
     questionsToRows,
     rowsToQuestions,
+    parseQuestionsSheet,
     settingsToRows,
     rowsToSettings,
     daysToCsv,

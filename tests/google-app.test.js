@@ -59,4 +59,12 @@ describe('google branch app wiring', () => {
     assert.match(google, /popup_failed_to_open/);
     assert.match(google, /Не удалось открыть окно входа Google/);
   });
+
+  it('syncs question edits from settings and from the Google sheet', () => {
+    assert.match(app, /dog-days:questions-dirty/);
+    assert.match(app, /questionsDirty/);
+    assert.match(app, /result\.questions/);
+    assert.match(google, /parseQuestionsSheet/);
+    assert.match(readme, /листе questions/);
+  });
 });

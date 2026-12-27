@@ -313,3 +313,127 @@ describe('google empty device sync', () => {
     assert.equal((await store.loadDays()).length, 0);
   });
 });
+
+describe('google questions sync', () => {
+  const local = {};
+  let store;
+  const localQuestions = [{id: 'good', title: 'Локальный вопрос', yes: 'Да', no: 'Нет'}];
+
+  function payload(questionRows) {
+    return {
+      valueRanges: [
+        {values: [['date', 'note', 'q_good', 'updated_at']]},
+        {values: questionRows},
+        {values: [['key', 'value'], ['name', 'Собачьи дни'], ['schema_version', '1']]}
+      ]
+    };
+  }
+
+  beforeEach(async () => {
+    for (const key of Object.keys(local)) delete local[key];
+    global.localStorage = {
+      getItem: key => Object.prototype.hasOwnProperty.call(local, key) ? local[key] : null,
+      setItem: (key, value) => { local[key] = String(value); }
+    };
+    global.DOG_DAYS_CONFIG = {googleClientId: 'questions.apps.googleusercontent.com'};
+    local['dog-days:google-connected'] = JSON.stringify(true);
+    local['dog-days:google-token'] = JSON.stringify({access_token: 'token', expires_at: Date.now() + 3600000});
+    local['dog-days:spreadsheet'] = JSON.stringify({spreadsheetId: 'sheet-1', spreadsheetUrl: 'https://docs.google.com/spreadsheets/d/sheet-1'});
+    store = createDayStore(createMemoryBackend());
+    await store.open();
+  });
+
+  it('takes remote questions when local questions are clean', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['id', 'title', 'yes', 'no', 'order'],
+          ['good', 'Вопрос из таблицы', 'Хорошо', 'Плохо', '1']
+        ]));
+      }
+      return jsonResponse({totalUpdatedCells: 8});
+    };
+    const result = await syncWithGoogle({
+      store,
+      questions: localQuestions,
+      questionsDirty: false,
+      settings: {name: 'Собачьи дни', schema_version: 1}
+    });
+    assert.equal(result.questions[0].title, 'Вопрос из таблицы');
+    const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
+    assert.equal(questionsWrite.values[1][1], 'Вопрос из таблицы');
+  });
+
+  it('keeps local questions when they are dirty', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['id', 'title', 'yes', 'no', 'order'],
+          ['good', 'Вопрос из таблицы', 'Хорошо', 'Плохо', '1']
+        ]));
+      }
+      return jsonResponse({totalUpdatedCells: 8});
+    };
+    const result = await syncWithGoogle({
+      store,
+      questions: localQuestions,
+      questionsDirty: true,
+      settings: {name: 'Собачьи дни', schema_version: 1}
+    });
+    assert.equal(result.questions[0].title, 'Локальный вопрос');
+    const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
+    assert.equal(questionsWrite.values[1][1], 'Локальный вопрос');
+  });
+
+  it('does not clear the sheet when remote questions are invalid', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([
+          ['id', 'title', 'yes', 'no', 'order'],
+          ['good', '', 'Хорошо', 'Плохо', '1']
+        ]));
+      }
+      return jsonResponse({totalUpdatedCells: 8});
+    };
+    await assert.rejects(
+      syncWithGoogle({
+        store,
+        questions: localQuestions,
+        questionsDirty: false,
+        settings: {name: 'Собачьи дни', schema_version: 1}
+      }),
+      {message: 'Не удалось прочитать вопросы из таблицы.'}
+    );
+    assert.equal(calls.some(call => call.url.includes('questions!A:ZZ:clear')), false);
+    assert.equal(calls.some(call => call.url.includes('values:batchUpdate')), false);
+  });
+
+  it('keeps local questions when the remote questions sheet is empty', async () => {
+    const calls = [];
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload([['id', 'title', 'yes', 'no', 'order']]));
+      }
+      return jsonResponse({totalUpdatedCells: 8});
+    };
+    const result = await syncWithGoogle({
+      store,
+      questions: localQuestions,
+      questionsDirty: false,
+      settings: {name: 'Собачьи дни', schema_version: 1}
+    });
+    assert.equal(result.questions[0].title, 'Локальный вопрос');
+    const write = calls.find(call => call.url.includes('values:batchUpdate'));
+    const questionsWrite = write.body.data.find(item => item.range.startsWith('questions!'));
+    assert.equal(questionsWrite.values[1][1], 'Локальный вопрос');
+  });
+});

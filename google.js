@@ -93,11 +93,13 @@
         params.set('dateTimeRenderOption', 'FORMATTED_STRING');
         const data = await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchGet?' + params.toString());
         const ranges = data.valueRanges || [];
-        const questions = sheetApi.rowsToQuestions(ranges[1]?.values || []);
+        const questionsValues = ranges[1]?.values || [];
+        const questions = sheetApi.rowsToQuestions(questionsValues);
         const daysValues = ranges[0]?.values || [];
         return {
           days: sheetApi.rowsToDays(daysValues, questions),
           questions,
+          questionsValues,
           settings: sheetApi.rowsToSettings(ranges[2]?.values || []),
           daysValues
         };
@@ -247,7 +249,7 @@
     }
   }
 
-  async function syncWithGoogle({store, questions, settings, interactive = false, onRemotePrefs} = {}) {
+  async function syncWithGoogle({store, questions, questionsDirty = false, settings, interactive = false, onRemotePrefs} = {}) {
     if (!clientId()) return {ok: false, reason: 'no-client-id'};
     if (!readLocal(CONNECTED_KEY, false) && !interactive) return {ok: false, reason: 'disconnected'};
     if (root.navigator && root.navigator.onLine === false) return {ok: false, reason: 'offline'};
@@ -272,15 +274,20 @@
     const local = await store.loadDays();
     const pending = await store.pendingDeletes();
     const merged = sheetApi.mergeDays(local, remote.days, pending);
-    if (remote.settings?.name && onRemotePrefs) onRemotePrefs({name: remote.settings.name, cards: remote.questions});
+    let mergedQuestions = questions || remote.questions || [];
+    if (!questionsDirty) {
+      const parsedQuestions = sheetApi.parseQuestionsSheet(remote.questionsValues || []);
+      if (!parsedQuestions.empty) mergedQuestions = parsedQuestions.questions;
+    }
+    if (remote.settings?.name && onRemotePrefs) onRemotePrefs({name: remote.settings.name, cards: mergedQuestions});
     await client.writeSpreadsheet(sheet.spreadsheetId, {
       days: merged.map(e => ({...e, dirty: false})),
-      questions: questions || remote.questions,
+      questions: mergedQuestions,
       settings: {name: settings?.name || remote.settings?.name || 'Собачьи дни', schema_version: sheetApi.SCHEMA_VERSION}
     });
     await store.replaceDays(merged.map(e => ({...e, dirty: false})));
     await store.clearPendingDeletes();
-    return {ok: true, spreadsheetId: sheet.spreadsheetId, spreadsheetUrl: sheet.spreadsheetUrl, days: await store.loadDays()};
+    return {ok: true, spreadsheetId: sheet.spreadsheetId, spreadsheetUrl: sheet.spreadsheetUrl, days: await store.loadDays(), questions: mergedQuestions};
   }
 
   return {

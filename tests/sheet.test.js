@@ -66,6 +66,41 @@ describe('sheet schema', () => {
   });
 });
 
+describe('questions sheet sync parse', () => {
+  it('reads a valid questions sheet and fills an empty id', () => {
+    const parsed = sheet.parseQuestionsSheet([
+      ['id', 'title', 'yes', 'no', 'order'],
+      ['good', 'Как прошёл твой день?', 'Хорошо', 'Плохо', '2'],
+      ['', 'Гуляли?', 'Да', 'Нет', '1']
+    ]);
+    assert.equal(parsed.empty, false);
+    assert.equal(parsed.questions[0].title, 'Гуляли?');
+    assert.ok(parsed.questions[0].id);
+    assert.equal(parsed.questions[1].id, 'good');
+  });
+
+  it('treats a header-only questions sheet as empty', () => {
+    const parsed = sheet.parseQuestionsSheet([['id', 'title', 'yes', 'no', 'order']]);
+    assert.equal(parsed.empty, true);
+    assert.deepEqual(parsed.questions, []);
+  });
+
+  it('rejects blank texts, duplicate ids and more than 10 questions', () => {
+    assert.throws(() => sheet.parseQuestionsSheet([
+      ['id', 'title', 'yes', 'no', 'order'],
+      ['good', '', 'Хорошо', 'Плохо', '1']
+    ]), {message: 'Не удалось прочитать вопросы из таблицы.'});
+    assert.throws(() => sheet.parseQuestionsSheet([
+      ['id', 'title', 'yes', 'no', 'order'],
+      ['good', 'A', 'Да', 'Нет', '1'],
+      ['good', 'B', 'Да', 'Нет', '2']
+    ]), {message: 'Не удалось прочитать вопросы из таблицы.'});
+    const rows = [['id', 'title', 'yes', 'no', 'order']];
+    for (let i = 1; i <= 11; i++) rows.push(['q' + i, 'Q' + i, 'Да', 'Нет', String(i)]);
+    assert.throws(() => sheet.parseQuestionsSheet(rows), {message: 'Не удалось прочитать вопросы из таблицы.'});
+  });
+});
+
 describe('merge', () => {
   it('keeps unsynced local days even if the sheet is older', () => {
     const merged = sheet.mergeDays(

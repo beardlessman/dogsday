@@ -58,6 +58,22 @@ describe('google branch app wiring', () => {
     assert.match(google, /error_callback/);
     assert.match(google, /popup_failed_to_open/);
     assert.match(google, /Не удалось открыть окно входа Google/);
+    assert.match(google, /initCodeClient/);
+    assert.match(google, /\/api\/google\/code/);
+    assert.match(google, /\/api\/google\/token/);
+    assert.equal(google.includes('initTokenClient'), false);
+  });
+
+  it('keeps the Google client secret on the server', () => {
+    const config = fs.readFileSync(path.join(root, 'config.js'), 'utf8');
+    assert.equal(config.includes('GOOGLE_CLIENT_SECRET'), false);
+    assert.equal(google.includes('GOOGLE_CLIENT_SECRET'), false);
+    assert.equal(fs.existsSync(path.join(root, 'api/google/code.js')), true);
+    assert.equal(fs.existsSync(path.join(root, 'api/google/token.js')), true);
+    assert.equal(fs.existsSync(path.join(root, 'api/google/disconnect.js')), true);
+    assert.match(readme, /GOOGLE_CLIENT_SECRET/);
+    assert.match(readme, /Authorized redirect URIs/);
+    assert.match(readme, /vercel dev/);
   });
 
   it('syncs question edits from settings and from the Google sheet', () => {

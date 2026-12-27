@@ -229,12 +229,12 @@
     };
   }
 
-  let tokenClient = null;
-  let tokenClientId = '';
+  let codeClient = null;
   let gisPromise = null;
   let pendingReject = null;
   const GIS_SRC = 'https://accounts.google.com/gsi/client';
   const POPUP_FAILED = 'Не удалось открыть окно входа Google.';
+  const RECONNECT = 'Нужно снова подключить Google Таблицу.';
 
   function gisReady() {
     return !!root.google?.accounts?.oauth2;
@@ -286,42 +286,91 @@
     writeLocal(CONNECTED_KEY, true);
   }
 
-  function ensureTokenClient() {
+  function createCodeClient(callback) {
     const id = clientId();
     if (!id) throw new Error('Подключение Google Таблицы пока недоступно.');
     if (!gisReady()) throw new Error('Вход Google ещё загружается. Нажмите ещё раз.');
-    if (!tokenClient || tokenClientId !== id) {
-      tokenClient = root.google.accounts.oauth2.initTokenClient({
-        client_id: id,
-        scope: SCOPE,
-        callback: () => {},
-        error_callback: rejectPendingGis
-      });
-      tokenClientId = id;
-    }
-    return tokenClient;
+    codeClient = root.google.accounts.oauth2.initCodeClient({
+      client_id: id,
+      scope: SCOPE,
+      ux_mode: 'popup',
+      callback,
+      error_callback: rejectPendingGis
+    });
+    return codeClient;
   }
 
-  function requestAccessToken(interactive) {
+  async function postGoogleApi(path, body) {
+    const fetchFn = root.fetch.bind(root);
+    const response = await fetchFn(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XmlHttpRequest'
+      },
+      body: JSON.stringify(body || {})
+    });
+    const text = await response.text();
+    const data = text ? JSON.parse(text) : {};
+    if (!response.ok) {
+      const err = new Error(data.error || 'Не удалось подключить Google.');
+      err.status = response.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function forgetGoogleSession() {
+    writeLocal(TOKEN_KEY, null);
+    writeLocal(CONNECTED_KEY, false);
+  }
+
+  function requestCodeInteractive() {
     return new Promise((resolve, reject) => {
       try {
-        const existing = currentToken();
-        if (existing) return resolve(existing);
-        const client = ensureTokenClient();
         pendingReject = reject;
-        client.callback = response => {
+        const client = createCodeClient(response => {
           pendingReject = null;
-          if (response.error) reject(new Error(response.error_description || response.error));
-          else {
-            saveToken(response);
-            resolve(response.access_token);
+          if (response.error) {
+            reject(new Error(response.error_description || response.error));
+            return;
           }
-        };
-        client.requestAccessToken({prompt: interactive ? 'consent' : ''});
+          postGoogleApi('/api/google/code', {code: response.code}).then(data => {
+            saveToken(data);
+            resolve(data.access_token);
+          }).catch(reject);
+        });
+        client.requestCode();
       } catch (e) {
         pendingReject = null;
         reject(e);
       }
+    });
+  }
+
+  async function refreshAccessToken() {
+    try {
+      const data = await postGoogleApi('/api/google/token', {});
+      saveToken(data);
+      return data.access_token;
+    } catch (e) {
+      if (e.status === 401) {
+        forgetGoogleSession();
+        throw new Error(RECONNECT);
+      }
+      throw e;
+    }
+  }
+
+  function requestAccessToken(interactive) {
+    const existing = currentToken();
+    if (existing) return Promise.resolve(existing);
+    if (!clientId()) return Promise.reject(new Error('Подключение Google Таблицы пока недоступно.'));
+    if (interactive && !readLocal(CONNECTED_KEY, false)) return requestCodeInteractive();
+    return refreshAccessToken().catch(err => {
+      if (interactive) return requestCodeInteractive();
+      throw err;
     });
   }
 
@@ -337,12 +386,13 @@
   }
 
   async function connectGoogle() {
-    await requestAccessToken(true);
+    await requestCodeInteractive();
     return googleStatus();
   }
 
   async function disconnectGoogle() {
     const token = currentToken();
+    try { await postGoogleApi('/api/google/disconnect', {}); } catch {}
     writeLocal(TOKEN_KEY, null);
     writeLocal(CONNECTED_KEY, false);
     writeLocal(SHEET_KEY, null);

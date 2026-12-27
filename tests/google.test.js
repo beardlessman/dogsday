@@ -122,13 +122,15 @@ describe('google client id', () => {
 
 describe('google token popup', () => {
   const store = {};
-  let tokenConfig = null;
+  let codeConfig = null;
   let requested = 0;
+  let fetchCalls = [];
 
   beforeEach(() => {
     for (const key of Object.keys(store)) delete store[key];
-    tokenConfig = null;
+    codeConfig = null;
     requested = 0;
+    fetchCalls = [];
     global.localStorage = {
       getItem: key => Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null,
       setItem: (key, value) => { store[key] = String(value); }
@@ -137,29 +139,60 @@ describe('google token popup', () => {
     global.google = {
       accounts: {
         oauth2: {
-          initTokenClient(config) {
-            tokenConfig = config;
+          initCodeClient(config) {
+            codeConfig = config;
             return {
-              set callback(fn) { config.callback = fn; },
-              get callback() { return config.callback; },
-              requestAccessToken() { requested += 1; }
+              requestCode() { requested += 1; }
             };
           }
         }
       }
     };
+    global.fetch = async (url, options = {}) => {
+      fetchCalls.push({url: String(url), method: options.method || 'GET', headers: options.headers || {}, body: options.body || '', credentials: options.credentials});
+      if (String(url) === '/api/google/code') {
+        return jsonResponse({access_token: 'token-1', expires_in: 3600});
+      }
+      if (String(url) === '/api/google/token') {
+        return jsonResponse({access_token: 'token-refreshed', expires_in: 3600});
+      }
+      return jsonResponse({error: 'unexpected'}, 500);
+    };
   });
 
-  it('calls requestAccessToken before returning to the click handler', () => {
+  it('calls requestCode before returning to the click handler', async () => {
     const pending = requestAccessToken(true);
     assert.equal(requested, 1);
-    tokenConfig.callback({access_token: 'token-1', expires_in: 3600});
-    return pending.then(token => assert.equal(token, 'token-1'));
+    await codeConfig.callback({code: 'auth-code-1'});
+    const token = await pending;
+    assert.equal(token, 'token-1');
+    assert.equal(fetchCalls[0].url, '/api/google/code');
+    assert.equal(fetchCalls[0].credentials, 'same-origin');
+    assert.equal(fetchCalls[0].headers['X-Requested-With'], 'XmlHttpRequest');
+    assert.match(String(fetchCalls[0].body), /auth-code-1/);
+    assert.equal(JSON.parse(store['dog-days:google-token']).access_token, 'token-1');
+  });
+
+  it('refreshes an expired access token without opening the Google popup', async () => {
+    store['dog-days:google-connected'] = JSON.stringify(true);
+    store['dog-days:google-token'] = JSON.stringify({access_token: 'old', expires_at: Date.now() - 1000});
+    const token = await requestAccessToken(false);
+    assert.equal(token, 'token-refreshed');
+    assert.equal(requested, 0);
+    assert.equal(fetchCalls[0].url, '/api/google/token');
+    assert.equal(fetchCalls[0].credentials, 'same-origin');
+  });
+
+  it('does not open the Google popup for a background sync when refresh fails', async () => {
+    store['dog-days:google-connected'] = JSON.stringify(true);
+    global.fetch = async () => jsonResponse({error: 'Нужно снова подключить Google Таблицу.'}, 401);
+    await assert.rejects(requestAccessToken(false), {message: 'Нужно снова подключить Google Таблицу.'});
+    assert.equal(requested, 0);
   });
 
   it('rejects with a toast message when the Google popup fails to open', async () => {
     const pending = requestAccessToken(true);
-    tokenConfig.error_callback({type: 'popup_failed_to_open'});
+    codeConfig.error_callback({type: 'popup_failed_to_open'});
     await assert.rejects(pending, {message: 'Не удалось открыть окно входа Google.'});
   });
 

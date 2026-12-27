@@ -88,7 +88,8 @@ function load(){return dayStore.loadDays().then(a=>entries=a)}
 function syncLabel(){const status=googleStatus();if(!status.configured)return 'Локально на этом устройстве';if(syncState==='syncing')return 'Синхронизация с таблицей…';if(syncState==='offline')return 'Нет сети, запись сохранена локально';if(syncState==='error')return syncError||'Не удалось синхронизировать таблицу';if(status.connected&&status.spreadsheetId)return 'Таблица Google подключена';if(status.connected)return 'Google подключён, таблица ещё не создана';return 'Можно подключить Google Таблицу'}
 function applySyncedQuestions(cards){if(!Array.isArray(cards)||!cards.length)return;prefs={...(prefs||{}),cards};writeLocal('dog-days:settings-v5',prefs);writeLocal('dog-days:questions-dirty',false)}
 async function queueSync(interactive=false){if(syncing||!dayStore)return;syncing=true;syncState='syncing';try{const result=await syncWithGoogle({store:dayStore,questions:config(),questionsDirty:!!readLocal('dog-days:questions-dirty',false),settings:{name:appName(),schema_version:SCHEMA_VERSION},interactive});if(result.ok){applySyncedQuestions(result.questions);await load();updateAchievements();syncState='synced';syncError='';if(!draft)render({animate:false})}else if(result.reason==='offline')syncState='offline';else syncState=googleStatus().connected?'needs-auth':'local'}catch(e){syncState='error';syncError=e.message||'Не удалось синхронизировать таблицу';if(interactive)notify(syncError)}finally{syncing=false}}
-function closeOverlay(){clearTimeout(fortuneTimer);id('overlays').replaceChildren()}
+let overlayBack=null;
+function closeOverlay(){clearTimeout(fortuneTimer);id('overlays').replaceChildren();const back=overlayBack;overlayBack=null;if(back)back()}
 function confirmDialog(title,message,yes,fn,other='Отмена'){const over=el('div','overlay'),box=el('div','dialog');over.setAttribute('role','dialog');over.setAttribute('aria-modal','true');over.setAttribute('aria-label',title);put(box,el('h2','',title),el('p','',message),button(yes,()=>{closeOverlay();fn()},'btn primary wide'),button(other,closeOverlay,'btn wide'));put(over,box);over.onclick=e=>{if(e.target===over)closeOverlay()};id('overlays').replaceChildren(over);box.querySelector('button').focus()}
 function changed(){if(!draft)return false;if(!originalDraft)return Object.values(draft.answers).some(v=>typeof v==='boolean')||!!draft.text.trim();return JSON.stringify(draft.answers)!==JSON.stringify(Object.fromEntries(entryCards(originalDraft).map(q=>[q.id,answerOf(originalDraft,q.id)??null])))||draft.text!==(originalDraft.text||'')}
 function locked(){return busy||swipeBusy}
@@ -228,13 +229,17 @@ function openSettings(){
  }draw();
  const save=button('Сохранить настройки',()=>{if(!name.trim()){notify('Введи название приложения');return}if(!working.length){notify('Добавь хотя бы один вопрос');return}if(working.some(q=>!q.title.trim()||!q.yes.trim()||!q.no.trim())){notify('Заполни все поля карточек');return}prefs={name:name.trim(),cards:working.map(q=>{const before=originalCards.find(x=>x.id===q.id)||(questions[q.id]&&{id:q.id,...questions[q.id]});const modified=before&&['title','yes','no'].some(k=>q[k].trim()!==before[k].trim());return {...q,id:modified?'q-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,7):q.id,title:q.title.trim(),yes:q.yes.trim(),no:q.no.trim(),shortYes:modified?q.yes.trim():q.shortYes.trim(),shortNo:modified?q.no.trim():q.shortNo.trim(),waiting:modified?q.title.trim():q.waiting.trim()}})};writeLocal('dog-days:settings-v5',prefs);writeLocal('dog-days:questions-dirty',true);closeOverlay();render({animate:false});notify('Настройки сохранены');queueSync()},'btn primary wide sheet-action');
  const status=googleStatus();
- const dataNote=el('p','sheet-muted settings-export-note',syncLabel()+'. Записи можно открыть в Google Таблице, CSV или Markdown. Разработчик приложения эти данные не хранит.');
+ const dataNote=el('p','sheet-muted settings-export-note',syncLabel()+'. Записи можно открыть в Google Таблице, Markdown, CSV или JSON. Разработчик приложения эти данные не хранит.');
  const connectBtn=status.configured?button(status.connected?'Синхронизировать сейчас':'Подключить Google Таблицу',()=>{try{const live=googleStatus();if(!live.configured){notify('Подключение Google Таблицы пока недоступно.');return}const started=live.connected?Promise.resolve():connectGoogle();started.then(()=>queueSync(true)).then(()=>{closeOverlay();openSettings();notify(googleStatus().spreadsheetId?'Таблица синхронизирована.':'Не удалось создать таблицу.')}).catch(e=>notify(e.message||'Не удалось подключить Google.'))}catch(e){notify(e.message||'Не удалось подключить Google.')}},'btn wide'):null;
  const openSheet=status.spreadsheetUrl?put(button('',()=>window.open(status.spreadsheetUrl,'_blank','noopener'),'btn wide settings-export'),icon('book'),el('span','','Открыть таблицу')):null;
  const disconnectBtn=status.connected?button('Отключить Google',async()=>{await disconnectGoogle();syncState='local';closeOverlay();openSettings();notify('Google отключён. Локальные записи остались на устройстве.')},'btn wide'):null;
- const csvBtn=put(button('',exportCsv,'btn wide settings-export'),icon('download'),el('span','','Экспорт CSV'));
- const exportBtn=put(button('',exportDiary,'btn wide settings-export'),icon('download'),el('span','','Экспорт дневника'));
- put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),dataNote,connectBtn,openSheet,disconnectBtn,csvBtn,exportBtn)
+ const exportBtn=put(button('',openExportFormat,'btn wide settings-export'),icon('download'),el('span','','Экспорт дневника'));
+ put(sheet,el('h2','sheet-title','Настройки'),put(el('label','settings-label'),el('span','','Название приложения'),nameField),put(el('div','settings-heading'),el('h3','','Вопросы дня'),counter),list,add,button('Вернуть стандартные вопросы',()=>{working.splice(0,working.length,...defaultQuestions());draw()},'btn wide settings-reset'),save,put(el('div','settings-heading'),el('h3','','Данные')),dataNote,connectBtn,openSheet,disconnectBtn,exportBtn)
+}
+function openExportFormat(){
+ overlayBack=openSettings;
+ const {sheet}=makeSheet('Формат экспорта','export-sheet');
+ put(sheet,el('h2','sheet-title','Формат экспорта'),put(button('',exportDiary,'btn wide settings-export'),icon('download'),el('span','','Markdown')),put(button('',exportCsv,'btn wide settings-export'),icon('download'),el('span','','CSV')),put(button('',exportJson,'btn wide settings-export'),icon('download'),el('span','','JSON')))
 }
 function mdEscape(s){return String(s??'').replace(/\\/g,'\\\\').replace(/([`*_{}\[\]#])/g,'\\$1')}
 const dmy=k=>{const [y,m,d]=k.split('-');return d+'.'+m+'.'+y};
@@ -263,17 +268,27 @@ function diaryMarkdown(){
  return lines.join('\n')
 }
 function downloadFile(name,content,type){const blob=new Blob([content],{type}),url=URL.createObjectURL(blob),a=el('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
+function finishExport(errorText){
+ closeOverlay();
+ notify(errorText||'Дневник экспортирован.')
+}
 function exportDiary(){
  try{
   downloadFile('dnevnik-'+today()+'.md',diaryMarkdown(),'text/markdown;charset=utf-8');
-  notify(entries.length?'Дневник экспортирован в Markdown.':'Пустой дневник сохранён в Markdown.')
- }catch(e){notify('Не удалось экспортировать дневник.')}
+  finishExport()
+ }catch(e){finishExport('Не удалось экспортировать Markdown.')}
 }
 function exportCsv(){
  try{
   downloadFile('dnevnik-'+today()+'.csv',daysToCsv(entries,config()),'text/csv;charset=utf-8');
-  notify(entries.length?'Дневник экспортирован в CSV.':'Пустой дневник сохранён в CSV.')
- }catch(e){notify('Не удалось экспортировать CSV.')}
+  finishExport()
+ }catch(e){finishExport('Не удалось экспортировать CSV.')}
+}
+function exportJson(){
+ try{
+  downloadFile('dnevnik-'+today()+'.json',daysToJson(entries,config()),'application/json;charset=utf-8');
+  finishExport()
+ }catch(e){finishExport('Не удалось экспортировать JSON.')}
 }
 
 document.querySelectorAll('nav button').forEach((b,i)=>{b.querySelector('.nav-icon').append(icon(['sun','path','book','chart'][i]));b.onclick=()=>switchTab(b.dataset.tab)});

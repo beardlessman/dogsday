@@ -286,6 +286,25 @@ describe('csv and migration', () => {
     assert.match(csv, /"кофе, плед"/);
   });
 
+  it('exports days as JSON with the same fields as CSV', () => {
+    const entries = [
+      {date: '2026-12-25', text: 'новый день', answers: {good: false}, cards: questions, updatedAt: '2026-12-25T09:00:00.000Z'},
+      {date: '2026-12-24', text: 'кофе, плед', answers: {good: true, useful: false}, cards: questions, updatedAt: '2026-12-24T10:00:00.000Z'}
+    ];
+    const json = sheet.daysToJson(entries, questions);
+    const parsed = JSON.parse(json);
+    assert.equal(json.endsWith('\n'), true);
+    assert.equal(json.includes('\n  '), true);
+    assert.deepEqual(parsed, [
+      {date: '2026-12-24', note: 'кофе, плед', q_good: true, q_useful: false, updated_at: '2026-12-24T10:00:00.000Z'},
+      {date: '2026-12-25', note: 'новый день', q_good: false, q_useful: null, updated_at: '2026-12-25T09:00:00.000Z'}
+    ]);
+  });
+
+  it('exports an empty diary as a JSON array', () => {
+    assert.equal(sheet.daysToJson([], questions), '[]\n');
+  });
+
   it('strips photo and audio from old IndexedDB records', () => {
     const migrated = sheet.migrateEntry({
       date: '2026-12-01',

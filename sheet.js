@@ -256,6 +256,25 @@
     return daysToRows(entries, questions).map(row => row.map(csvEscape).join(',')).join('\n') + '\n';
   }
 
+  function jsonFlag(value) {
+    if (value === 'TRUE') return true;
+    if (value === 'FALSE') return false;
+    return null;
+  }
+
+  function daysToJson(entries, questions) {
+    const rows = daysToRows(entries, questions);
+    const header = rows[0] || [];
+    const days = rows.slice(1).map(row => {
+      const item = {};
+      header.forEach((key, i) => {
+        item[key] = String(key).startsWith('q_') ? jsonFlag(row[i]) : (row[i] ?? '');
+      });
+      return item;
+    });
+    return JSON.stringify(days, null, 2) + '\n';
+  }
+
   function stamp(entry) {
     return entry?.updatedAt || '';
   }
@@ -480,6 +499,7 @@
     settingsToRows,
     rowsToSettings,
     daysToCsv,
+    daysToJson,
     mergeDays,
     diffDays,
     diffQuestions,

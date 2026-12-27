@@ -27,10 +27,22 @@ describe('google branch app wiring', () => {
 
   it('keeps CSV export, Google settings, and newest-first Markdown', () => {
     assert.match(app, /daysToCsv\(entries,config\(\)\)/);
+    assert.match(app, /daysToJson\(entries,config\(\)\)/);
     assert.match(app, /Подключить Google Таблицу/);
     assert.match(app, /b\.date\.localeCompare\(a\.date\)/);
+    assert.match(app, /Формат экспорта/);
+    assert.match(app, /Экспорт дневника/);
+    assert.equal(app.includes('Экспорт CSV'), false);
+    assert.match(app, /'Markdown'/);
+    assert.equal(app.includes("'Текст'"), false);
+    assert.match(app, /Дневник экспортирован\./);
     assert.match(readme, /Google Таблиц/);
-    assert.match(readme, /Экспорт CSV/);
+    assert.match(readme, /Экспорт дневника/);
+    assert.match(readme, /Markdown/);
+    assert.match(readme, /CSV/);
+    assert.match(readme, /JSON/);
+    assert.equal(readme.includes('Текст, CSV или JSON'), false);
+    assert.equal(readme.includes('кнопки «Экспорт CSV»'), false);
   });
 
   it('uses the baked-in Google Client ID from config.js', () => {

@@ -22,6 +22,14 @@ describe('sheet schema', () => {
     assert.deepEqual(rows[1], ['2026-12-24', 'гуляли', 'TRUE', 'FALSE', '2026-12-24T10:00:00.000Z']);
   });
 
+  it('writes days from newest date to oldest', () => {
+    const rows = sheet.daysToRows([
+      {date: '2026-12-24', text: 'вчера', answers: {good: true, useful: false}, cards: questions, updatedAt: '2026-12-24T10:00:00.000Z'},
+      {date: '2026-12-25', text: 'сегодня', answers: {good: false, useful: true}, cards: questions, updatedAt: '2026-12-25T09:00:00.000Z'}
+    ], questions);
+    assert.deepEqual(rows.map(row => row[0]), ['date', '2026-12-25', '2026-12-24']);
+  });
+
   it('reads flags from TRUE/FALSE, checkboxes and empty cells', () => {
     const days = sheet.rowsToDays([
       ['date', 'note', 'q_good', 'q_useful', 'updated_at'],
@@ -277,6 +285,66 @@ describe('sheet row diff', () => {
   });
 });
 
+describe('days sheet order', () => {
+  it('does not need reorder when dates already go newest first', () => {
+    const rows = [
+      ['date', 'note', 'q_good', 'updated_at', 'mood'],
+      ['2026-12-25', 'сегодня', 'TRUE', '2026-12-25T09:00:00.000Z', 'свой'],
+      ['2026-12-24', 'вчера', 'FALSE', '2026-12-24T10:00:00.000Z', '']
+    ];
+    assert.equal(sheet.daysSheetNeedsReorder(rows), false);
+    assert.deepEqual(sheet.orderedDaysSheetRows(rows), rows);
+  });
+
+  it('reorders oldest-first rows and keeps an extra column with its date', () => {
+    const rows = [
+      ['date', 'note', 'q_good', 'updated_at', 'mood'],
+      ['2026-12-23', 'позавчера', 'FALSE', '2026-12-23T10:00:00.000Z', 'старый'],
+      ['2026-12-25', 'сегодня', 'TRUE', '2026-12-25T09:00:00.000Z', 'новый'],
+      ['2026-12-24', 'вчера', 'TRUE', '2026-12-24T12:00:00.000Z', 'средний']
+    ];
+    assert.equal(sheet.daysSheetNeedsReorder(rows), true);
+    assert.deepEqual(sheet.orderedDaysSheetRows(rows), [
+      ['date', 'note', 'q_good', 'updated_at', 'mood'],
+      ['2026-12-25', 'сегодня', 'TRUE', '2026-12-25T09:00:00.000Z', 'новый'],
+      ['2026-12-24', 'вчера', 'TRUE', '2026-12-24T12:00:00.000Z', 'средний'],
+      ['2026-12-23', 'позавчера', 'FALSE', '2026-12-23T10:00:00.000Z', 'старый']
+    ]);
+  });
+
+  it('places a past day between neighboring dates', () => {
+    const ordered = sheet.orderedDaysSheetRows([
+      ['date', 'note', 'updated_at'],
+      ['2026-12-25', 'сегодня', '2026-12-25T09:00:00.000Z'],
+      ['2026-12-23', 'позавчера', '2026-12-23T10:00:00.000Z'],
+      ['2026-12-24', 'вчера', '2026-12-24T12:00:00.000Z']
+    ]);
+    assert.deepEqual(ordered.map(row => row[0]), ['date', '2026-12-25', '2026-12-24', '2026-12-23']);
+  });
+
+  it('keeps undated rows below dated rows and drops blank rows', () => {
+    const ordered = sheet.orderedDaysSheetRows([
+      ['date', 'note', 'updated_at'],
+      ['2026-12-24', 'вчера', '2026-12-24T12:00:00.000Z'],
+      ['', '', ''],
+      ['not-a-date', 'без даты', ''],
+      ['2026-12-25', 'сегодня', '2026-12-25T09:00:00.000Z']
+    ]);
+    assert.deepEqual(ordered, [
+      ['date', 'note', 'updated_at'],
+      ['2026-12-25', 'сегодня', '2026-12-25T09:00:00.000Z'],
+      ['2026-12-24', 'вчера', '2026-12-24T12:00:00.000Z'],
+      ['not-a-date', 'без даты', '']
+    ]);
+    assert.equal(sheet.daysSheetNeedsReorder([
+      ['date', 'note', 'updated_at'],
+      ['2026-12-24', 'вчера', '2026-12-24T12:00:00.000Z'],
+      ['', '', ''],
+      ['2026-12-25', 'сегодня', '2026-12-25T09:00:00.000Z']
+    ]), true);
+  });
+});
+
 describe('csv and migration', () => {
   it('exports days as CSV that other apps can open', () => {
     const csv = sheet.daysToCsv([
@@ -296,9 +364,18 @@ describe('csv and migration', () => {
     assert.equal(json.endsWith('\n'), true);
     assert.equal(json.includes('\n  '), true);
     assert.deepEqual(parsed, [
-      {date: '2026-12-24', note: 'кофе, плед', q_good: true, q_useful: false, updated_at: '2026-12-24T10:00:00.000Z'},
-      {date: '2026-12-25', note: 'новый день', q_good: false, q_useful: null, updated_at: '2026-12-25T09:00:00.000Z'}
+      {date: '2026-12-25', note: 'новый день', q_good: false, q_useful: null, updated_at: '2026-12-25T09:00:00.000Z'},
+      {date: '2026-12-24', note: 'кофе, плед', q_good: true, q_useful: false, updated_at: '2026-12-24T10:00:00.000Z'}
     ]);
+  });
+
+  it('exports CSV days from newest date to oldest', () => {
+    const csv = sheet.daysToCsv([
+      {date: '2026-12-24', text: 'вчера', answers: {good: true, useful: false}, cards: questions, updatedAt: '2026-12-24T10:00:00.000Z'},
+      {date: '2026-12-25', text: 'сегодня', answers: {good: false, useful: true}, cards: questions, updatedAt: '2026-12-25T09:00:00.000Z'}
+    ], questions);
+    const dates = csv.trim().split('\n').slice(1).map(line => line.split(',')[0]);
+    assert.deepEqual(dates, ['2026-12-25', '2026-12-24']);
   });
 
   it('exports an empty diary as a JSON array', () => {

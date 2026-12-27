@@ -500,6 +500,45 @@ describe('google incremental sync', () => {
     };
   }
 
+  function daysState(initialRows) {
+    return {rows: initialRows.map(row => [...row])};
+  }
+
+  function applyDaysWrite(state, range, values) {
+    const match = String(range).match(/^days!A(\d+)/);
+    if (!match || !Array.isArray(values)) return;
+    const start = Number(match[1]);
+    values.forEach((row, i) => {
+      state.rows[start - 1 + i] = [...row];
+    });
+  }
+
+  function installDaysFetch(state, calls, questionRows) {
+    global.fetch = async (url, options = {}) => {
+      calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
+      if (String(url).includes('values:batchGet')) {
+        return jsonResponse(payload(state.rows, questionRows));
+      }
+      if (String(url).includes('/values/days!') && String(url).includes(':append')) {
+        const body = options.body ? JSON.parse(options.body) : {values: []};
+        state.rows.push(...(body.values || []).map(row => [...row]));
+        return jsonResponse({updates: {updatedRows: (body.values || []).length}});
+      }
+      if (String(url).includes('values:batchUpdate')) {
+        const body = options.body ? JSON.parse(options.body) : {data: []};
+        for (const item of body.data || []) applyDaysWrite(state, item.range, item.values);
+        return jsonResponse({totalUpdatedCells: 4});
+      }
+      if (String(url).includes('/values/days!') && String(url).includes(':clear')) {
+        const match = String(url).match(/days!A(\d+)/);
+        if (match) state.rows = state.rows.slice(0, Number(match[1]) - 1);
+        return jsonResponse({});
+      }
+      if (isSheetMetaUrl(url)) return jsonResponse(sheetMeta());
+      return jsonResponse({replies: []});
+    };
+  }
+
   beforeEach(async () => {
     for (const key of Object.keys(local)) delete local[key];
     global.localStorage = {
@@ -592,6 +631,8 @@ describe('google incremental sync', () => {
   });
 
   it('writes headers and starter rows into an empty new spreadsheet', async () => {
+    await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
+    await store.saveDay({date: '2026-12-25', text: 'сегодня', answers: {good: false}, cards: questions});
     const calls = [];
     global.fetch = async (url, options = {}) => {
       calls.push({url: String(url), method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null});
@@ -605,6 +646,8 @@ describe('google incremental sync', () => {
     const write = calls.find(call => call.url.includes('values:batchUpdate'));
     assert.ok(write);
     assert.equal(write.body.data.find(item => item.range.startsWith('days!')).values[0][0], 'date');
+    const daysWrite = write.body.data.find(item => item.range.startsWith('days!'));
+    assert.deepEqual(daysWrite.values.map(row => row[0]), ['date', '2026-12-25', '2026-12-24']);
     assert.equal(write.body.data.find(item => item.range.startsWith('questions!')).values[1][0], 'good');
     assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
   });
@@ -657,5 +700,96 @@ describe('google incremental sync', () => {
     assert.equal(calls.some(call => call.url.includes('values:batchUpdate')), false);
     assert.equal(calls.some(call => call.url.includes(':append')), false);
     assert.equal(calls.some(call => call.url.endsWith(':batchUpdate')), false);
+  });
+
+  it('reorders an oldest-first days sheet even when day contents already match', async () => {
+    await store.saveDay({date: '2026-12-23', text: 'позавчера', answers: {good: false}, cards: questions});
+    await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
+    await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
+    const calls = [];
+    const state = daysState([
+      ['date', 'note', 'q_good', 'updated_at'],
+      ['2026-12-23', 'позавчера', 'FALSE', (await store.loadDays()).find(e => e.date === '2026-12-23').updatedAt],
+      ['2026-12-24', 'вчера', 'TRUE', (await store.loadDays()).find(e => e.date === '2026-12-24').updatedAt]
+    ]);
+    installDaysFetch(state, calls);
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    assert.equal(calls.some(call => call.url.includes('A:ZZ:clear')), false);
+    assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-24', '2026-12-23']);
+  });
+
+  it('puts a newly synced day directly under the header', async () => {
+    await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
+    await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
+    await store.saveDay({date: '2026-12-25', text: 'новый день', answers: {good: true}, cards: questions});
+    const calls = [];
+    const yesterday = (await store.loadDays()).find(e => e.date === '2026-12-24');
+    const state = daysState([
+      ['date', 'note', 'q_good', 'updated_at'],
+      ['2026-12-24', 'вчера', 'TRUE', yesterday.updatedAt]
+    ]);
+    installDaysFetch(state, calls);
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    const append = calls.find(call => call.url.includes('/values/days!') && call.url.includes(':append'));
+    assert.ok(append);
+    assert.equal(append.body.values[0][0], '2026-12-25');
+    assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-25', '2026-12-24']);
+    assert.equal(state.rows[1][1], 'новый день');
+  });
+
+  it('places a filled-in past day between neighboring dates', async () => {
+    await store.saveDay({date: '2026-12-23', text: 'позавчера', answers: {good: false}, cards: questions});
+    await store.saveDay({date: '2026-12-25', text: 'сегодня', answers: {good: true}, cards: questions});
+    await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
+    await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
+    const days = await store.loadDays();
+    const calls = [];
+    const state = daysState([
+      ['date', 'note', 'q_good', 'updated_at'],
+      ['2026-12-25', 'сегодня', 'TRUE', days.find(e => e.date === '2026-12-25').updatedAt],
+      ['2026-12-23', 'позавчера', 'FALSE', days.find(e => e.date === '2026-12-23').updatedAt]
+    ]);
+    installDaysFetch(state, calls);
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-25', '2026-12-24', '2026-12-23']);
+  });
+
+  it('keeps an extra column with its date after reorder', async () => {
+    await store.saveDay({date: '2026-12-23', text: 'позавчера', answers: {good: false}, cards: questions});
+    await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
+    await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
+    const days = await store.loadDays();
+    const calls = [];
+    const state = daysState([
+      ['date', 'note', 'q_good', 'updated_at', 'mood'],
+      ['2026-12-23', 'позавчера', 'FALSE', days.find(e => e.date === '2026-12-23').updatedAt, 'старый'],
+      ['2026-12-24', 'вчера', 'TRUE', days.find(e => e.date === '2026-12-24').updatedAt, 'новый']
+    ]);
+    installDaysFetch(state, calls);
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    assert.deepEqual(state.rows.map(row => [row[0], row[4]]), [
+      ['date', 'mood'],
+      ['2026-12-24', 'новый'],
+      ['2026-12-23', 'старый']
+    ]);
+  });
+
+  it('does not rewrite days rows when order and contents already match', async () => {
+    await store.saveDay({date: '2026-12-24', text: 'вчера', answers: {good: true}, cards: questions});
+    await store.saveDay({date: '2026-12-23', text: 'позавчера', answers: {good: false}, cards: questions});
+    await store.replaceDays((await store.loadDays()).map(entry => ({...entry, dirty: false})));
+    const days = await store.loadDays();
+    const calls = [];
+    const state = daysState([
+      ['date', 'note', 'q_good', 'updated_at'],
+      ['2026-12-24', 'вчера', 'TRUE', days.find(e => e.date === '2026-12-24').updatedAt],
+      ['2026-12-23', 'позавчера', 'FALSE', days.find(e => e.date === '2026-12-23').updatedAt]
+    ]);
+    installDaysFetch(state, calls);
+    await syncWithGoogle({store, questions, settings: {name: 'Собачьи дни', schema_version: 1}});
+    const daysWrites = calls.filter(call => call.url.includes('values:batchUpdate') && call.body?.data?.some(item => String(item.range).startsWith('days!')));
+    assert.equal(daysWrites.length, 0);
+    assert.equal(calls.some(call => call.url.includes('/values/days!') && call.url.includes(':append')), false);
+    assert.deepEqual(state.rows.map(row => row[0]), ['date', '2026-12-24', '2026-12-23']);
   });
 });

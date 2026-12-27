@@ -143,6 +143,15 @@
           settingsValues
         };
       },
+      async readDaysValues(spreadsheetId) {
+        const token = await getToken();
+        const params = new URLSearchParams();
+        params.append('ranges', 'days');
+        params.set('valueRenderOption', 'UNFORMATTED_VALUE');
+        params.set('dateTimeRenderOption', 'FORMATTED_STRING');
+        const data = await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchGet?' + params.toString());
+        return data.valueRanges?.[0]?.values || [];
+      },
       async patchSpreadsheet(spreadsheetId, remote, snapshot) {
         const token = await getToken();
         const daysDelta = sheetApi.diffDays(remote.daysValues || [], snapshot.days || [], snapshot.questions || []);
@@ -224,6 +233,34 @@
             method: 'POST',
             body: JSON.stringify({requests})
           });
+        }
+        if (!daysDelta.empty) {
+          const latestDays = await this.readDaysValues(spreadsheetId);
+          if (sheetApi.daysSheetNeedsReorder(latestDays)) {
+            const ordered = sheetApi.orderedDaysSheetRows(latestDays);
+            const width = Math.max(1, ...(ordered.map(row => row.length)));
+            const lastCol = columnLetter(width - 1);
+            if (ordered.length > 1) {
+              await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values:batchUpdate', {
+                method: 'POST',
+                body: JSON.stringify({
+                  valueInputOption: 'RAW',
+                  data: [{
+                    range: 'days!A2:' + lastCol + ordered.length,
+                    majorDimension: 'ROWS',
+                    values: ordered.slice(1)
+                  }]
+                })
+              });
+            }
+            if ((latestDays || []).length > ordered.length) {
+              const clearRange = 'days!A' + (ordered.length + 1) + ':' + lastCol + latestDays.length;
+              await apiFetch(fetchFn, token, 'https://sheets.googleapis.com/v4/spreadsheets/' + spreadsheetId + '/values/' + clearRange + ':clear', {
+                method: 'POST',
+                body: JSON.stringify({})
+              });
+            }
+          }
         }
       }
     };

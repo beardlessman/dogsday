@@ -43,6 +43,8 @@ describe('google branch app wiring', () => {
     assert.match(readme, /JSON/);
     assert.equal(readme.includes('Текст, CSV или JSON'), false);
     assert.equal(readme.includes('кнопки «Экспорт CSV»'), false);
+    assert.equal(readme.includes('CSV и JSON повторяют лист days и тоже идут от новых к старым: date, note, флаги q_ и updated_at.'), true);
+    assert.equal(readme.includes('Лист days после синхронизации идёт от самой новой даты к самой старой.'), true);
   });
 
   it('offers diary import from settings and documents accepted formats', () => {

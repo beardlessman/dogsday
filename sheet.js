@@ -112,7 +112,7 @@
     const ids = collectQuestionIds(entries, questions);
     const header = ['date', 'note', ...ids.map(flagColumn), 'updated_at'];
     const rows = [header];
-    const ordered = [...(entries || [])].sort((a, b) => a.date.localeCompare(b.date));
+    const ordered = [...(entries || [])].sort((a, b) => b.date.localeCompare(a.date));
     for (const entry of ordered) {
       rows.push([
         entry.date,
@@ -402,6 +402,54 @@
     return {empty, header: nextHeader, addedColumns, columnWrites, updates, appends, deletes};
   }
 
+  function padRow(row, width) {
+    const next = [...(row || [])];
+    while (next.length < width) next.push('');
+    return next;
+  }
+
+  function daysSheetWidth(rows) {
+    return Math.max(0, ...(rows || []).map(row => (Array.isArray(row) ? row.length : 0)));
+  }
+
+  function splitDaysSheetRows(rows) {
+    const header = sheetHeader(rows);
+    const dateIdx = headerIndex(header, 'date');
+    const dated = [];
+    const undated = [];
+    (rows || []).slice(1).forEach(row => {
+      if (isBlankRow(row)) return;
+      const date = parseSheetDate(row?.[dateIdx]);
+      if (date) dated.push({date, values: row});
+      else undated.push({date: '', values: row});
+    });
+    return {header, dated, undated};
+  }
+
+  function orderedDaysSheetRows(rows) {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const width = daysSheetWidth(rows);
+    const {dated, undated} = splitDaysSheetRows(rows);
+    dated.sort((a, b) => b.date.localeCompare(a.date));
+    return [
+      padRow(rows[0], width),
+      ...dated.map(item => padRow(item.values, width)),
+      ...undated.map(item => padRow(item.values, width))
+    ];
+  }
+
+  function daysSheetNeedsReorder(rows) {
+    if (!Array.isArray(rows) || rows.length < 2) return false;
+    const current = [];
+    (rows || []).slice(1).forEach(row => {
+      if (!isBlankRow(row)) current.push(row);
+    });
+    const ordered = orderedDaysSheetRows(rows).slice(1);
+    if (current.length !== ordered.length) return true;
+    const width = daysSheetWidth(rows);
+    return current.some((row, i) => padRow(row, width).join('\0') !== ordered[i].join('\0'));
+  }
+
   function questionRowValues(question, order) {
     return [question.id, question.title || '', question.yes || '', question.no || '', String(order)];
   }
@@ -502,6 +550,8 @@
     daysToJson,
     mergeDays,
     diffDays,
+    daysSheetNeedsReorder,
+    orderedDaysSheetRows,
     diffQuestions,
     diffSettings,
     migrateEntry
